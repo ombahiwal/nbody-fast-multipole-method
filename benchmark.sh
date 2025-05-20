@@ -223,7 +223,7 @@ cd "${OLDPWD}"
 
 # 1. Runtime vs. Number of Bodies
 gnuplot <<EOF
-set terminal png size 1000,800
+set terminal png size 1200,800 dpi 300
 set output "${plot_bodies_file}"
 set title "Runtime vs. Number of Bodies (MPI Nodes: $fixed_nodes, OpenMP Threads: $fixed_threads)"
 set xlabel "Number of Bodies"
@@ -239,7 +239,7 @@ echo "Plot generated: $plot_bodies_file"
 
 # 2. Runtime vs. OpenMP Threads
 gnuplot <<EOF
-set terminal png size 1000,800
+set terminal png size 1200,800 dpi 300
 set output "${plot_threads_file}"
 set title "Runtime vs. OpenMP Threads (MPI Nodes: $fixed_nodes, Bodies: $fixed_bodies)"
 set xlabel "OpenMP Threads"
@@ -255,7 +255,7 @@ echo "Plot generated: $plot_threads_file"
 
 # 3. Runtime vs. MPI Nodes
 gnuplot <<EOF
-set terminal png size 1000,800
+set terminal png size 1200,800 dpi 300
 set output "${plot_nodes_file}"
 set title "Runtime vs. MPI Nodes (OpenMP Threads: $fixed_threads, Bodies: $fixed_bodies)"
 set xlabel "MPI Nodes"
@@ -271,7 +271,7 @@ echo "Plot generated: $plot_nodes_file"
 
 # 4. Runtime and Distance Sum Difference vs. Theta
 gnuplot <<EOF
-set terminal png size 1000,800
+set terminal png size 1200,800 dpi 300
 set output "${plot_theta_file}"
 set title "Runtime and Distance Sum Difference vs. Theta (θ)"
 set xlabel "Theta (θ)"
