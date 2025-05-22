@@ -3,6 +3,9 @@ image: ubuntu:24.04
 variables:
   # Tell CMake to turn on our coverage bits
   CMAKE_BUILD_TYPE: "Debug"
+  GIT_DEPTH: 0
+before_script:
+  - git config --global http.postBuffer 524288000   # 500 MB
 
 stages:
   - build
