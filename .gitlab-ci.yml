@@ -1,0 +1,53 @@
+image: ubuntu:24.04
+
+variables:
+  # Tell CMake to turn on our coverage bits
+  CMAKE_BUILD_TYPE: "Debug"
+
+stages:
+  - build
+  - test
+  - coverage
+
+before_script:
+  - apt-get update -qq
+  - apt-get install -qq -y cmake g++ lcov make
+
+build:
+  stage: build
+  script:
+    - mkdir build
+    - cd build
+    - cmake -DCODE_COVERAGE=ON ..
+    - make -j$(nproc)
+  artifacts:
+    paths:
+      - build/
+
+test:
+  stage: test
+  script:
+    - cd build
+    - ctest --output-on-failure
+  artifacts:
+    when: always
+    reports:
+      junit: build/*.xml   # if you generate JUnit XML, optional
+    paths:
+      - build/coverage.info
+
+coverage:
+  stage: coverage
+  script:
+    - cd build
+    # produce HTML under build/coverage-report
+    - genhtml coverage.info --output-directory coverage-report
+  artifacts:
+    when: always
+    paths:
+      - build/coverage-report
+    expire_in: 1 week
+  coverage: '/^.*Lines\:\s+([0-9]+\.[0-9]+)\%/'
+
+# (Optional) If you prefer to publish the HTML via Pages,
+# you can add a `pages` job here that moves coverage-report to public/.

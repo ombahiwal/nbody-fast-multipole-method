@@ -1,5 +1,8 @@
 # Parallel N-body Simulation
 
+[![pipeline status](https://gitlab-sim.informatik.uni-stuttgart.de/bahiwaor/implementation/-/badges/main/pipeline.svg)](https://gitlab.com/<NAMESPACE>/<PROJECT>/pipelines)
+[![coverage report](https://gitlab-sim.informatik.uni-stuttgart.de/bahiwaor/implementation/-/badges/main/coverage.svg)](https://gitlab.com/<NAMESPACE>/<PROJECT>/-/pipelines)
+
 ## Building the Project
 To build the project, run:
 ```bash
