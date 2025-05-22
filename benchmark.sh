@@ -294,3 +294,123 @@ EOF
 echo "Plot generated: $plot_theta_file"
 
 echo "All plots have been generated in the '$benchmark_dir' directory."
+
+# =======================
+# Phase 5: Energy vs Time Trajectories (bash-only)
+# =======================
+echo "Starting Phase 5: Energy vs. Time plots"
+energy_dir="${benchmark_dir}/energy_plots"
+mkdir -p "$energy_dir"
+
+# Data file
+energies_file="${energy_dir}/energies.dat"
+echo "time kinetic potential total" > "$energies_file"
+
+# Loop over rank-0 .vtp files, sorted by timestep folder name
+while IFS= read -r vtp; do
+  # timestep is the parent directory of the rank folder
+  t=$(basename "$(dirname "$(dirname "$vtp")")")
+
+  # extract energies using xmlstarlet
+  ke=$(xmlstarlet sel -t -m "//DataArray[@Name='kinetic energy']"   -v . -n "$vtp")
+  pe=$(xmlstarlet sel -t -m "//DataArray[@Name='potential energy']" -v . -n "$vtp")
+  te=$(xmlstarlet sel -t -m "//DataArray[@Name='total energy']"     -v . -n "$vtp")
+
+  echo "$t $ke $pe $te" >> "$energies_file"
+done < <(find "${benchmark_dir}/vs_outputs" -type f -path "*/0/*.vtp" | sort)
+
+# 1) Combined plot
+gnuplot <<-EOF
+  set terminal png size 1200,800 dpi 300
+  set output "${energy_dir}/energy_all.png"
+  set title "Energy vs Time"
+  set xlabel "Time"
+  set ylabel "Energy"
+  set grid
+  plot "${energies_file}" using 1:2 with lines title "Kinetic", \
+       "" using 1:3 with lines title "Potential", \
+       "" using 1:4 with lines title "Total"
+EOF
+
+# 2) Separate plots for each component
+for idx in 2 3 4; do
+  case $idx in
+    2) comp="kinetic"   ;;
+    3) comp="potential" ;;
+    4) comp="total"     ;;
+  esac
+  # capitalized label
+  label="$(tr '[:lower:]' '[:upper:]' <<< ${comp:0:1})${comp:1}"
+
+  gnuplot <<-EOF
+    set terminal png size 1200,800 dpi 300
+    set output "${energy_dir}/${comp}_energy.png"
+    set title "${label} Energy vs Time"
+    set xlabel "Time"
+    set ylabel "Energy"
+    set grid
+    plot "${energies_file}" using 1:${idx} with lines title "${label}"
+EOF
+done
+
+echo "Phase 5 completed. Energy data and plots are in '$energy_dir'."
+
+
+# =======================
+# Phase 5: Energy vs Time Trajectories
+# =======================
+echo "Starting Phase 5: Energy vs Time plots"
+energy_dir="${benchmark_dir}/energy_plots"
+mkdir -p "$energy_dir"
+
+# Prepare the data file
+energies_file="${energy_dir}/energies.dat"
+echo "time kinetic potential total" > "$energies_file"
+
+# Find all rank-0 VTPs under vs_outputs, sorted by timestep
+find "${benchmark_dir}/vs_outputs" -type f -path "*/0/*.vtp" | sort | while read -r vtp; do
+  # timestep is the grandparent directory name
+  tstep=$(basename "$(dirname "$(dirname "$vtp")")")
+
+  # extract the three energies using xmlstarlet
+  ke=$(xmlstarlet sel -t -m "//DataArray[@Name='kinetic energy']"   -v . "$vtp")
+  pe=$(xmlstarlet sel -t -m "//DataArray[@Name='potential energy']" -v . "$vtp")
+  te=$(xmlstarlet sel -t -m "//DataArray[@Name='total energy']"     -v . "$vtp")
+
+  echo "$tstep $ke $pe $te" >> "$energies_file"
+done
+
+# 1) Combined plot of all three energies
+gnuplot <<-EOF
+  set terminal png size 1200,800 dpi 300
+  set output "${energy_dir}/energy_all.png"
+  set title "Energy vs Time"
+  set xlabel "Time"
+  set ylabel "Energy"
+  set grid
+  plot "${energies_file}" using 1:2 with lines title "Kinetic", \
+       ""               using 1:3 with lines title "Potential", \
+       ""               using 1:4 with lines title "Total"
+EOF
+
+# 2) Separate plots for each component
+for idx in 2 3 4; do
+  case $idx in
+    2) comp="kinetic"   ;;
+    3) comp="potential" ;;
+    4) comp="total"     ;;
+  esac
+  label="$(tr '[:lower:]' '[:upper:]' <<< ${comp:0:1})${comp:1}"
+
+  gnuplot <<-EOF
+    set terminal png size 1200,800 dpi 300
+    set output "${energy_dir}/${comp}_energy.png"
+    set title "${label} Energy vs Time"
+    set xlabel "Time"
+    set ylabel "Energy"
+    set grid
+    plot "${energies_file}" using 1:${idx} with lines title "${label}"
+EOF
+done
+
+echo "Phase 5 completed. Energy data and plots are in '$energy_dir'."
