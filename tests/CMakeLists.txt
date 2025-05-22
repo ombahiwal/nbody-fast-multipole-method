@@ -55,10 +55,6 @@ add_executable(test_parallel_mpi test_parallel_mpi.cpp ../src/kepler_to_cartesia
 target_link_libraries(test_parallel_mpi PRIVATE solar_system_lib gtest gtest_main)
 add_test(NAME test_parallel_mpi COMMAND test_parallel_mpi)
 
-# add_executable(test_combine_csv test_combine_csv.cpp ../src/kepler_to_cartesian.cpp)
-# target_link_libraries(test_combine_csv PRIVATE solar_system_lib gtest gtest_main)
-# add_test(NAME test_combine_csv COMMAND test_combine_csv)
-
 add_executable(test_global_energies test_global_energies.cpp ../src/kepler_to_cartesian.cpp)
 target_link_libraries(test_global_energies PRIVATE solar_system_lib gtest gtest_main)
 add_test(NAME test_global_energies COMMAND test_global_energies)
@@ -70,16 +66,6 @@ add_test(NAME test_acc_sym COMMAND test_acc_sym)
 
 
 
-# add_executable(test_csv_read test_csv_read.cpp ../src/kepler_to_cartesian.cpp)
-# target_link_libraries(test_csv_read PRIVATE solar_system_lib gtest gtest_main)
-# add_test(NAME test_csv_read COMMAND test_csv_read)
-
-# file(GLOB TEST_SRCS "${CMAKE_CURRENT_SOURCE_DIR}/test_*.cpp")
-# add_executable(run_tests ${TEST_SRCS})
-# target_link_libraries(run_tests PRIVATE solar_system_lib gtest gtest_main)
-# add_test(AllTests run_tests)
-
-# Include CodeCoverage.cmake
 include(CodeCoverage.cmake)
 # Append coverage compiler flags
 APPEND_COVERAGE_COMPILER_FLAGS()
@@ -105,4 +91,5 @@ setup_target_for_coverage_lcov(
       "/usr/*"                        # Exclude system headers
       "${CMAKE_SOURCE_DIR}/test/*"    
       "${CMAKE_SOURCE_DIR}/include/*"  # exclude include directory
+    MINIMUM 80
 )
