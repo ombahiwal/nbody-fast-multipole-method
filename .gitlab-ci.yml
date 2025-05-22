@@ -1,20 +1,28 @@
 image: ubuntu:24.04
 
 variables:
-  # Tell CMake to turn on our coverage bits
-  CMAKE_BUILD_TYPE: "Debug"
+  # Full clone (no shallow checkout)
   GIT_DEPTH: 0
+  # Build in Debug mode so coverage flags are added
+  CMAKE_BUILD_TYPE: "Debug"
+
 before_script:
-  - git config --global http.postBuffer 524288000   # 500 MB
+  # ─── Avoid pulling the data/ folder ──────────────────────────────
+  - git config core.sparseCheckout true
+  - |
+    # include everything, then exclude data/
+    printf "/*\n!data/\n" > .git/info/sparse-checkout
+  - git read-tree -mu HEAD
+  # ─── Prevent Git HTTP RPC truncation errors ────────────────────
+  - git config --global http.postBuffer 524288000
+  # ─── Install build & coverage tools ───────────────────────────
+  - apt-get update -qq
+  - apt-get install -qq -y cmake g++ lcov make
 
 stages:
   - build
   - test
   - coverage
-
-before_script:
-  - apt-get update -qq
-  - apt-get install -qq -y cmake g++ lcov make
 
 build:
   stage: build
@@ -24,7 +32,7 @@ build:
     - mkdir build
     - cd build
     - cmake -DCODE_COVERAGE=ON ..
-    - make -j$(nproc)
+    - make -j"$(nproc)"
   artifacts:
     paths:
       - build/
@@ -37,7 +45,7 @@ test:
   artifacts:
     when: always
     reports:
-      junit: build/*.xml   # if you generate JUnit XML, optional
+      junit: build/*.xml    # optional if you generate JUnit reports
     paths:
       - build/coverage.info
 
@@ -45,14 +53,13 @@ coverage:
   stage: coverage
   script:
     - cd build
-    # produce HTML under build/coverage-report
     - genhtml coverage.info --output-directory coverage-report
   artifacts:
     when: always
     paths:
       - build/coverage-report
     expire_in: 1 week
+  # Extract the overall line-coverage percent from genhtml output
   coverage: '/^.*Lines\:\s+([0-9]+\.[0-9]+)\%/'
 
-# (Optional) If you prefer to publish the HTML via Pages,
-# you can add a `pages` job here that moves coverage-report to public/.
+# (Optional) Add a `pages` job here if you want to serve coverage-report via GitLab Pages
