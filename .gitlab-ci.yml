@@ -7,17 +7,18 @@ variables:
   CMAKE_BUILD_TYPE: "Debug"
 
 before_script:
+  - apt-get update -qq
+  - apt-get install -qq -y cmake g++ lcov make git libopenmpi-dev openmpi-bin
   # ─── Avoid pulling the data/ folder ──────────────────────────────
-  - git config core.sparseCheckout true
-  - |
-    # include everything, then exclude data/
-    printf "/*\n!data/\n" > .git/info/sparse-checkout
-  - git read-tree -mu HEAD
+  # - git config core.sparseCheckout true
+  # - |
+  #   # include everything, then exclude data/
+  #   printf "/*\n!data/\n" > .git/info/sparse-checkout
+  # - git read-tree -mu HEAD
   # ─── Prevent Git HTTP RPC truncation errors ────────────────────
   - git config --global http.postBuffer 524288000
   # ─── Install build & coverage tools ───────────────────────────
-  - apt-get update -qq
-  - apt-get install -qq -y cmake g++ lcov make
+  
 
 stages:
   - build
@@ -26,8 +27,6 @@ stages:
 
 build:
   stage: build
-  tags:
-    - shared
   script:
     - mkdir build
     - cd build
@@ -47,19 +46,17 @@ test:
     reports:
       junit: build/*.xml    # optional if you generate JUnit reports
     paths:
-      - build/coverage.info
+      - build/tests/coverage.info
 
 coverage:
   stage: coverage
   script:
-    - cd build
-    - genhtml coverage.info --output-directory coverage-report
+    # go to the tests sub-project and invoke the CMake coverage target
+    - cd build/
+    - make coverage            # <-- this runs lcov/genhtml for you
   artifacts:
     when: always
     paths:
-      - build/coverage-report
+      - build/tests/coverage  # contains index.html & all html files
     expire_in: 1 week
-  # Extract the overall line-coverage percent from genhtml output
-  coverage: '/^.*Lines\:\s+([0-9]+\.[0-9]+)\%/'
-
-# (Optional) Add a `pages` job here if you want to serve coverage-report via GitLab Pages
+  coverage: '/^\s*Lines:\s+([0-9]+\.[0-9]+)\%/'
