@@ -65,3 +65,27 @@ managed to simulate up to 300,000 bodies in under 30 minutes (1889 seconds for 3
 
 - [Benchmarks](./documentation/benchmarks.md)
 - [Energy Plots / Trajectories](./documentation/energyplots.md)
+
+### Regenerate plots
+
+Generate Scenario 1 Runtime plots
+
+```bash
+sbatch benchmark.sh ../data/scenario1.csv 1h 12y 2d 1.05
+```
+
+Generate Scenario 2 Runtime plots (default)
+
+```bash
+sbatch benchmark.sh
+```
+
+Generate energy plots for scenario 1 and 2
+
+```bash
+python energy_plots/energyplots.py ./build/sim_s1 ./energy_plots/sim_s1
+```
+
+```bash
+python energy_plots/energyplots.py ./build/sim_s2 ./energy_plots/sim_s2
+```
