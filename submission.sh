@@ -1,4 +1,4 @@
 #!/bin/sh
-git clone ${https://gitlab-sim.informatik.uni-stuttgart.de/bahiwaor/implementation} ${bahiwaor}
-cd ${bahiwaor} || exit
-git checkout ${2851e441f0b51dd085ebd91ee30198a3798cf80a}
+git clone ${https://gitlab-sim.informatik.uni-stuttgart.de/bahiwaor/implementation} ${OmkarBahiwal}
+cd ${OmkarBahiwal} || exit
+git checkout ${487044409ac0792882c3efbdb2c6e427ace9c152}
