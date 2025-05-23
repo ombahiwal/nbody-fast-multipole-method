@@ -1,7 +1,4 @@
-# Parallel N-body Simulation
-
-[![pipeline status](https://gitlab-sim.informatik.uni-stuttgart.de/bahiwaor/implementation/-/badges/main/pipeline.svg)](https://gitlab.com/<NAMESPACE>/<PROJECT>/pipelines)
-[![coverage report](https://gitlab-sim.informatik.uni-stuttgart.de/bahiwaor/implementation/-/badges/main/coverage.svg)](https://gitlab.com/<NAMESPACE>/<PROJECT>/-/pipelines)
+# Phase 1 Parallel N-body Simulation
 
 ## Building the Project
 
@@ -68,10 +65,10 @@ managed to simulate up to 300,000 bodies in under 30 minutes (1889 seconds for 3
 
 ### Regenerate plots
 
-Generate Scenario 1 Runtime plots
+Generate Scenario 1 Runtime plots (example)
 
 ```bash
-sbatch benchmark.sh ../data/scenario1.csv 1h 12y 2d 1.05
+sbatch benchmark.sh ../data/scenario1.csv 1h 1d 1d 1.05
 ```
 
 Generate Scenario 2 Runtime plots (default)
@@ -88,4 +85,40 @@ python energy_plots/energyplots.py ./build/sim_s1 ./energy_plots/sim_s1
 
 ```bash
 python energy_plots/energyplots.py ./build/sim_s2 ./energy_plots/sim_s2
+```
+
+# Parallel N-body Simulation
+
+[![pipeline status](https://gitlab-sim.informatik.uni-stuttgart.de/bahiwaor/implementation/-/badges/main/pipeline.svg)](https://gitlab.com/<NAMESPACE>/<PROJECT>/pipelines)
+[![coverage report](https://gitlab-sim.informatik.uni-stuttgart.de/bahiwaor/implementation/-/badges/main/coverage.svg)](https://gitlab.com/<NAMESPACE>/<PROJECT>/-/pipelines)
+
+## Directory Structure
+
+```
+Phase1_Submission/
+├── submission.sh              # Clone & checkout script for automated grading
+├── README.md                  # Project overview and instructions
+├── data/                      # Input and final-state CSV files
+│   ├── scenario1_<N>.csv      # Provided Scenario 1 input
+│   ├── scenario1_save.csv     # Scenario 1 final-state output
+│   ├── scenario2_<M>.csv      # Custom Scenario 2 input
+│   └── scenario2_save.csv     # Scenario 2 final-state output
+├── code/                      # Source code and utilities
+│   ├── CMakeLists.txt         # Build configuration
+│   ├── simulate.cpp           # N-body simulation implementation
+│   ├── benchmark.sh           # SLURM script for performance benchmarks
+│   └── energyplots.py         # Energy extraction and plotting tool
+├── benchmark/                 # Scenario 2 performance outputs
+│   └── scenario2_<…>/
+│       ├── vs_outputs/        # VTK output files (.pvd, .vtp) when running the benchmark script
+│       ├── plot_bodies.png
+│       ├── plot_threads.png
+│       ├── plot_nodes.png
+│       └── plot_theta.png
+├── energy_plots/              # Energy vs. time plots for both scenarios
+│   ├── scenario1/             # Scenario 1 energy outputs
+│   └── scenario2/             # Scenario 2 energy outputs
+└── figures/                   # Visualization assets
+    ├── snapshots/             # ParaView final-step images
+    └── trajectories/          # Optional spatial trajectory plots
 ```
