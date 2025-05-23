@@ -94,7 +94,7 @@ python energy_plots/energyplots.py ./build/sim_s2 ./energy_plots/sim_s2
 
 ## Directory Structure
 
-```
+```bash
 Phase1_Submission/
 ├── submission.sh              # Clone & checkout script for automated grading
 ├── README.md                  # Project overview and instructions
@@ -102,12 +102,11 @@ Phase1_Submission/
 │   ├── scenario1_<N>.csv      # Provided Scenario 1 input
 │   ├── scenario1_save.csv     # Scenario 1 final-state output
 │   ├── scenario2_<M>.csv      # Custom Scenario 2 input
+│   ├── scenario1.avi          # Scenario 1 screen recording
 │   └── scenario2_save.csv     # Scenario 2 final-state output
-├── code/                      # Source code and utilities
-│   ├── CMakeLists.txt         # Build configuration
-│   ├── simulate.cpp           # N-body simulation implementation
-│   ├── benchmark.sh           # SLURM script for performance benchmarks
-│   └── energyplots.py         # Energy extraction and plotting tool
+├── src/                      # Source code and utilities
+├── include/                      
+├── tests/                      
 ├── benchmark/                 # Scenario 2 performance outputs
 │   └── scenario2_<…>/
 │       ├── vs_outputs/        # VTK output files (.pvd, .vtp) when running the benchmark script
@@ -116,9 +115,9 @@ Phase1_Submission/
 │       ├── plot_nodes.png
 │       └── plot_theta.png
 ├── energy_plots/              # Energy vs. time plots for both scenarios
-│   ├── scenario1/             # Scenario 1 energy outputs
-│   └── scenario2/             # Scenario 2 energy outputs
-└── figures/                   # Visualization assets
-    ├── snapshots/             # ParaView final-step images
-    └── trajectories/          # Optional spatial trajectory plots
+│   ├── sim_s1/             # Scenario 1 energy outputs
+│   └── sim_s2/             # Scenario 2 energy outputs
+├── documentation/              # Energy vs. time plots for both scenarios
+│   ├── benchmarks.md          
+│   └── energyplots.md
 ```
