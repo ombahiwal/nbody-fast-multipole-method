@@ -21,20 +21,10 @@ before_script:
   
 
 stages:
-  - build
+
   - test
   - coverage
 
-build:
-  stage: build
-  script:
-    - mkdir build
-    - cd build
-    - cmake -DCODE_COVERAGE=ON ..
-    - make -j"$(nproc)"
-  artifacts:
-    paths:
-      - build/
 
 test:
   stage: test
