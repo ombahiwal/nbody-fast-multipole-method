@@ -16,13 +16,17 @@
  * @param G                    Gravitational constant.
  * @param theta                Barnes-Hut opening angle parameter.
  * @param softening            Softening parameter to prevent singularities.
+ * @param octree_root          Reference to octree root pointer (Phase 2.1: reused across timesteps).
+ *                             Pass nullptr on first call, will be created and reused.
  */
 void computeAccelerations(const std::vector<double>& masses,
                           const std::vector<Position>& positions,
                           const std::vector<double>& local_masses,
                           const std::vector<Position>& local_positions,
                           std::vector<Acceleration>& local_accelerations,
-                          double G, double theta, double softening);
+                          double G, double theta, double softening,
+                          OctreeNode*& octree_root,
+                          class OctreeNodePool* pool = nullptr);
 
 /**
  * @brief Computes the gravitational force on a single body
@@ -47,7 +51,7 @@ void computeForceOnBody(double mass, const Position& position, Acceleration& acc
  * @param positions  Vector of positions of the bodies.
  * @param root       Reference to the pointer of the root node (will be created).
  */
-void buildOctree(const std::vector<double>& masses, const std::vector<Position>& positions, OctreeNode*& root);
+void buildOctree(const std::vector<double>& masses, const std::vector<Position>& positions, OctreeNode*& root, OctreeNodePool* pool = nullptr);
 
 /**
  * @brief Builds the octree in parallel.
@@ -63,7 +67,8 @@ void buildOctree(const std::vector<double>& masses, const std::vector<Position>&
  */
 void buildOctreeParallel(const std::vector<double>& masses,
                          const std::vector<Position>& positions,
-                         OctreeNode*& root);
+                         OctreeNode*& root,
+                         OctreeNodePool* pool = nullptr);
 
 /**
  * @brief Recursively builds the octree nodes.
@@ -83,7 +88,8 @@ void buildOctreeNode(OctreeNode* node,
                      const std::vector<Position>& positions,
                      const std::vector<int>& bodyIndices,
                      int currentDepth, 
-                     int MAX_DEPTH_FOR_TASKS);
+                     int MAX_DEPTH_FOR_TASKS,
+                     OctreeNodePool* pool = nullptr);
 
 /**
  * @brief Computes the global kinetic and potential energies of the N-body system.
@@ -117,6 +123,23 @@ void computeGlobalEnergiesParallel(const std::vector<double>& masses,
                                    double& kinetic_energy,
                                    double& potential_energy,
                                    double& total_energy,
-                                   double& virial_equilibrium);
+                                   double& virial_equilibrium,
+                                   OctreeNode* octree_root = nullptr,
+                                   double theta = 1.05,
+                                   double softening = 1e-11);
+
+/**
+ * @brief Phase 3.3: Computes potential energy contribution for a body using Barnes-Hut approximation.
+ *
+ * @param mass         Mass of the body.
+ * @param position     Position of the body.
+ * @param node         Pointer to the current octree node.
+ * @param G            Gravitational constant.
+ * @param theta        Barnes-Hut opening angle parameter.
+ * @param softening    Softening parameter to prevent singularities.
+ * @return Potential energy contribution for this body.
+ */
+double computePotentialEnergyOnBody(double mass, const Position& position,
+                                    OctreeNode* node, double G, double theta, double softening);
 
 #endif // BARNES_HUT_H

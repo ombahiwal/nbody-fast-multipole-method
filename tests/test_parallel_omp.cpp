@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 #include <vector>
 #include "barnes_hut.h"
+#include "octree.h"
 #include "body.h"
 #include <mpi.h>
 #include <omp.h>
@@ -22,11 +23,21 @@ TEST(ParallelOmpTest, SerialVsParallelAccelerations) {
 
     // Serial (1 thread)
     omp_set_num_threads(1);
-    computeAccelerations(masses, pos, local_masses, local_pos, acc_serial, G, theta, soft);
+    OctreeNode* octree_root1 = nullptr;
+    computeAccelerations(masses, pos, local_masses, local_pos, acc_serial, G, theta, soft, octree_root1);
+    if (octree_root1) {
+        octree_root1->clear();
+        delete octree_root1;
+    }
 
     // Parallel (4 threads)
     omp_set_num_threads(4);
-    computeAccelerations(masses, pos, local_masses, local_pos, acc_parallel, G, theta, soft);
+    OctreeNode* octree_root2 = nullptr;
+    computeAccelerations(masses, pos, local_masses, local_pos, acc_parallel, G, theta, soft, octree_root2);
+    if (octree_root2) {
+        octree_root2->clear();
+        delete octree_root2;
+    }
 
     for (int i = 0; i < 2; ++i) {
         EXPECT_NEAR(acc_serial[i].ax, acc_parallel[i].ax, 1e-12);

@@ -44,4 +44,13 @@ void writeVTPFile(int rank, int vs_counter,
                    double current_time,
                    const std::string &vs_dir);
 
+// Reference CSV functionality removed - not needed for simulation
+
+// function to save final simulation state to CSV with name, mass, positions, velocities
+void saveFinalStateCSV(const std::string& output_filename,
+                       const std::vector<double>& masses,
+                       const std::vector<Position>& positions,
+                       const std::vector<Velocity>& velocities,
+                       const std::vector<std::string>& names);
+
 #endif

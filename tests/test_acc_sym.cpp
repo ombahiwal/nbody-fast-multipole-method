@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "barnes_hut.h"
+#include "octree.h"
 #include "body.h"
 #include <vector>
 
@@ -16,7 +17,12 @@ TEST(TestAccelerationSymmetry, TwoBodyOppositeForces) {
     std::vector<Position> local_pos = pos;
     std::vector<Acceleration> acc(2);
 
-    computeAccelerations(masses, pos, local_masses, local_pos, acc, G, theta, soft);
+    OctreeNode* octree_root = nullptr;
+    computeAccelerations(masses, pos, local_masses, local_pos, acc, G, theta, soft, octree_root);
+    if (octree_root) {
+        octree_root->clear();
+        delete octree_root;
+    }
 
     // Forces should be equal in magnitude and opposite in direction
     EXPECT_NEAR(acc[0].ax, -acc[1].ax, 1e-12);

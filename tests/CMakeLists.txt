@@ -51,6 +51,10 @@ add_executable(test_kepler_conversion test_kepler_conversion.cpp ../src/kepler_t
 target_link_libraries(test_kepler_conversion PRIVATE solar_system_lib gtest gtest_main)
 add_test(NAME test_kepler_conversion COMMAND test_kepler_conversion)
 
+add_executable(test_csv_conversion test_csv_conversion.cpp ../src/kepler_to_cartesian.cpp)
+target_link_libraries(test_csv_conversion PRIVATE solar_system_lib gtest gtest_main)
+add_test(NAME test_csv_conversion COMMAND test_csv_conversion)
+
 add_executable(test_parallel_mpi test_parallel_mpi.cpp ../src/kepler_to_cartesian.cpp ../src/barnes_hut.cpp)
 target_link_libraries(test_parallel_mpi PRIVATE solar_system_lib gtest gtest_main)
 add_test(NAME test_parallel_mpi COMMAND test_parallel_mpi)
@@ -63,6 +67,10 @@ add_test(NAME test_global_energies COMMAND test_global_energies)
 add_executable(test_acc_sym test_acc_sym.cpp ../src/kepler_to_cartesian.cpp)
 target_link_libraries(test_acc_sym PRIVATE solar_system_lib gtest gtest_main)
 add_test(NAME test_acc_sym COMMAND test_acc_sym)
+
+add_executable(test_octree_pool test_octree_pool.cpp ../src/octree_pool.cpp ../src/octree.cpp)
+target_link_libraries(test_octree_pool PRIVATE solar_system_lib gtest gtest_main)
+add_test(NAME test_octree_pool COMMAND test_octree_pool)
 
 
 
@@ -82,12 +90,14 @@ setup_target_for_coverage_lcov(
         test_parallel_omp
         test_parallel_mpi
         test_kepler_conversion
+        test_csv_conversion
         test_acc_sym
         test_global_energies
-  
+        test_octree_pool
+    LCOV_ARGS "--ignore-errors" "inconsistent" "--ignore-errors" "empty" "--ignore-errors" "unused"
+    GENHTML_ARGS "--ignore-errors" "inconsistent" "--ignore-errors" "corrupt" "--ignore-errors" "category"
     EXCLUDE 
       "${CMAKE_SOURCE_DIR}/build/*"  # Exclude build directory
-      "${CMAKE_SOURCE_DIR}/build/_deps/*"  # Exclude _deps directory
       "/usr/*"                        # Exclude system headers
       "${CMAKE_SOURCE_DIR}/test/*"    
       "${CMAKE_SOURCE_DIR}/include/*"  # exclude include directory

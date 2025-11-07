@@ -128,3 +128,276 @@ TEST_F(IOTest, UpdatePVDFile_ValidFile) {
     EXPECT_NE(content.find("VTKFile"), std::string::npos);
     EXPECT_NE(content.find("Collection"), std::string::npos);
 }
+
+TEST_F(IOTest, UpdatePVDFile_MultipleRanks) {
+    // Test PVD file update with multiple ranks
+    const std::string pvd_file = test_dir + "/multi_rank.pvd";
+    {
+        std::ofstream file(pvd_file);
+        file << "<?xml version=\"1.0\"?>\n";
+        file << "<VTKFile type=\"Collection\">\n";
+        file << "<Collection>\n";
+        file << "</Collection>\n";
+        file << "</VTKFile>\n";
+    }
+
+    // Test with 4 ranks
+    updatePVDFile(pvd_file, 4, 1, 1.0, test_dir);
+
+    ASSERT_TRUE(std::filesystem::exists(pvd_file));
+    
+    std::ifstream file(pvd_file);
+    std::string content((std::istreambuf_iterator<char>(file)), {});
+    file.close();
+
+    EXPECT_NE(content.find("VTKFile"), std::string::npos);
+    EXPECT_NE(content.find("Collection"), std::string::npos);
+}
+
+TEST_F(IOTest, WriteVTPFile_MultipleRanks) {
+    // Test writeVTPFile creates rank-specific directories
+    const int rank = 2;
+    const int vs_counter = 5;
+    std::vector<double> masses = {5.0};
+    std::vector<Position> positions = {{1.0, 2.0, 3.0}};
+    std::vector<Velocity> velocities = {{0.1, 0.2, 0.3}};
+    std::vector<Acceleration> accelerations = {{0.01, 0.02, 0.03}};
+    std::vector<std::string> names = {"Body1"};
+    std::vector<int> orbit_classes = {0};
+
+    const std::string output_dir = test_dir;
+
+    writeVTPFile(rank, vs_counter, masses, positions, velocities,
+                 accelerations, names, orbit_classes,
+                 0, 5.0, -10.0, -5.0, 2.0,
+                 output_dir);
+
+    // Should create rank-specific directory
+    const std::string rank_dir = output_dir + "/" + std::to_string(rank);
+    EXPECT_TRUE(std::filesystem::exists(rank_dir));
+    
+    const std::string vtp_file = rank_dir + "/sim." + std::to_string(vs_counter) + ".vtp";
+    ASSERT_TRUE(std::filesystem::exists(vtp_file));
+}
+
+// ==================== Error Handling Tests ====================
+
+TEST_F(IOTest, ReadCSV_FileNotFound) {
+    std::vector<double> masses;
+    std::vector<Position> positions;
+    std::vector<Velocity> velocities;
+    std::vector<std::string> names;
+    std::vector<int> orbit_classes;
+    
+    EXPECT_FALSE(readCSV("nonexistent_file.csv", masses, positions, 
+                         velocities, names, orbit_classes, 0));
+    EXPECT_TRUE(masses.empty());
+    EXPECT_TRUE(positions.empty());
+}
+
+TEST_F(IOTest, ReadCSV_EmptyFile) {
+    const std::string csv_file = test_dir + "/empty.csv";
+    {
+        std::ofstream file(csv_file);
+        // Empty file, no content
+    }
+    
+    std::vector<double> masses;
+    std::vector<Position> positions;
+    std::vector<Velocity> velocities;
+    std::vector<std::string> names;
+    std::vector<int> orbit_classes;
+    
+    EXPECT_FALSE(readCSV(csv_file, masses, positions, 
+                         velocities, names, orbit_classes, 0));
+}
+
+TEST_F(IOTest, ReadCSV_MissingRequiredHeader) {
+    const std::string csv_file = test_dir + "/bad_header.csv";
+    {
+        std::ofstream file(csv_file);
+        file << "id,name\n";  // Missing required columns
+        file << "1,Body1,5.0,1.0,2.0,3.0,0.1,0.2,0.3\n";
+    }
+    
+    std::vector<double> masses;
+    std::vector<Position> positions;
+    std::vector<Velocity> velocities;
+    std::vector<std::string> names;
+    std::vector<int> orbit_classes;
+    
+    EXPECT_FALSE(readCSV(csv_file, masses, positions, 
+                         velocities, names, orbit_classes, 0));
+}
+
+TEST_F(IOTest, ReadCSV_MalformedLine) {
+    const std::string csv_file = test_dir + "/malformed.csv";
+    {
+        std::ofstream file(csv_file);
+        file << "id,name,class,mass,pos_x,pos_y,pos_z,vel_x,vel_y,vel_z\n";
+        file << "1,Body1,ClassA,5.0,1.0,2.0,3.0,0.1,0.2,0.3\n";
+        file << "2,Body2,ClassB,invalid,4.0,5.0,6.0,0.4,0.5,0.6\n";  // Invalid number
+        file << "3,Body3,ClassC,10.0,7.0,8.0,9.0,0.7,0.8,0.9\n";
+    }
+    
+    std::vector<double> masses;
+    std::vector<Position> positions;
+    std::vector<Velocity> velocities;
+    std::vector<std::string> names;
+    std::vector<int> orbit_classes;
+    
+    // Should read valid lines and skip malformed ones
+    EXPECT_TRUE(readCSV(csv_file, masses, positions, 
+                        velocities, names, orbit_classes, 0));
+    EXPECT_EQ(masses.size(), 2u);  // Only 2 valid bodies
+}
+
+TEST_F(IOTest, ReadCSV_TooFewColumns) {
+    const std::string csv_file = test_dir + "/few_columns.csv";
+    {
+        std::ofstream file(csv_file);
+        file << "id,name,class,mass,pos_x,pos_y,pos_z,vel_x,vel_y,vel_z\n";
+        file << "1,Body1\n";  // Too few columns
+    }
+    
+    std::vector<double> masses;
+    std::vector<Position> positions;
+    std::vector<Velocity> velocities;
+    std::vector<std::string> names;
+    std::vector<int> orbit_classes;
+    
+    // Should skip lines with too few columns
+    EXPECT_TRUE(readCSV(csv_file, masses, positions, 
+                        velocities, names, orbit_classes, 0));
+    EXPECT_EQ(masses.size(), 0u);
+}
+
+TEST_F(IOTest, ReadCSV_MaxBodiesLimit) {
+    const std::string csv_file = test_dir + "/many_bodies.csv";
+    {
+        std::ofstream file(csv_file);
+        file << "id,name,class,mass,pos_x,pos_y,pos_z,vel_x,vel_y,vel_z\n";
+        for (int i = 0; i < 10; ++i) {
+            file << i << ",Body" << i << ",ClassA,5.0,1.0,2.0,3.0,0.1,0.2,0.3\n";
+        }
+    }
+    
+    std::vector<double> masses;
+    std::vector<Position> positions;
+    std::vector<Velocity> velocities;
+    std::vector<std::string> names;
+    std::vector<int> orbit_classes;
+    
+    // Limit to 5 bodies
+    EXPECT_TRUE(readCSV(csv_file, masses, positions, 
+                        velocities, names, orbit_classes, 5));
+    EXPECT_EQ(masses.size(), 5u);
+}
+
+TEST_F(IOTest, SaveFinalStateCSV_ValidFile) {
+    const std::string output_file = test_dir + "/final_state.csv";
+    
+    std::vector<double> masses = {5.0, 10.0};
+    std::vector<Position> positions = {{1.0, 2.0, 3.0}, {4.0, 5.0, 6.0}};
+    std::vector<Velocity> velocities = {{0.1, 0.2, 0.3}, {0.4, 0.5, 0.6}};
+    std::vector<std::string> names = {"Body1", "Body2"};
+    
+    saveFinalStateCSV(output_file, masses, positions, velocities, names);
+    
+    ASSERT_TRUE(std::filesystem::exists(output_file));
+    
+    std::ifstream file(output_file);
+    std::string content((std::istreambuf_iterator<char>(file)), {});
+    file.close();
+    
+    EXPECT_NE(content.find("name,mass,x,y,z,vx,vy,vz"), std::string::npos);
+    EXPECT_NE(content.find("Body1"), std::string::npos);
+    EXPECT_NE(content.find("Body2"), std::string::npos);
+}
+
+TEST_F(IOTest, SaveFinalStateCSV_EmptyVectors) {
+    const std::string output_file = test_dir + "/empty_final_state.csv";
+    
+    std::vector<double> masses;
+    std::vector<Position> positions;
+    std::vector<Velocity> velocities;
+    std::vector<std::string> names;
+    
+    saveFinalStateCSV(output_file, masses, positions, velocities, names);
+    
+    ASSERT_TRUE(std::filesystem::exists(output_file));
+    
+    std::ifstream file(output_file);
+    std::string content((std::istreambuf_iterator<char>(file)), {});
+    file.close();
+    
+    // Should have header but no data rows
+    EXPECT_NE(content.find("name,mass,x,y,z,vx,vy,vz"), std::string::npos);
+}
+
+TEST_F(IOTest, SaveState_EmptyVectors) {
+    const std::string output_dir = test_dir;
+    const int counter = 1;
+
+    std::vector<double> masses;
+    std::vector<Position> positions;
+    std::vector<Velocity> velocities;
+
+    saveState(output_dir, counter, masses, positions, velocities);
+
+    const std::string saved_file = output_dir + "/output_00001.csv";
+    ASSERT_TRUE(std::filesystem::exists(saved_file));
+    
+    std::ifstream file(saved_file);
+    std::string content((std::istreambuf_iterator<char>(file)), {});
+    file.close();
+    
+    EXPECT_NE(content.find("id,mass,x,y,z,vx,vy,vz"), std::string::npos);
+    // Should have header but no data rows
+}
+
+TEST_F(IOTest, WriteVTPFile_EmptyVectors) {
+    const int rank = 0;
+    const int vs_counter = 1;
+    std::vector<double> masses;
+    std::vector<Position> positions;
+    std::vector<Velocity> velocities;
+    std::vector<Acceleration> accelerations;
+    std::vector<std::string> names;
+    std::vector<int> orbit_classes;
+
+    const std::string output_dir = test_dir;
+
+    // writeVTPFile should return early for empty vectors
+    writeVTPFile(rank, vs_counter, masses, positions, velocities,
+                 accelerations, names, orbit_classes,
+                 0, 5.0, -10.0, -5.0, 2.0,
+                 output_dir);
+
+    // Should not create file for empty vectors
+    const std::string vtp_file = output_dir + "/0/sim.1.vtp";
+    EXPECT_FALSE(std::filesystem::exists(vtp_file));
+}
+
+TEST_F(IOTest, WriteVTPFile_MismatchedSizes) {
+    const int rank = 0;
+    const int vs_counter = 1;
+    std::vector<double> masses = {5.0};
+    std::vector<Position> positions = {{1.0, 2.0, 3.0}};
+    std::vector<Velocity> velocities = {{0.1, 0.2, 0.3}};
+    std::vector<Acceleration> accelerations = {{0.01, 0.02, 0.03}};
+    std::vector<std::string> names = {"Body1"};  // Only 1 name
+    std::vector<int> orbit_classes = {0, 1};  // 2 classes (mismatch)
+
+    const std::string output_dir = test_dir;
+
+    // Should handle gracefully even with mismatched sizes
+    writeVTPFile(rank, vs_counter, masses, positions, velocities,
+                 accelerations, names, orbit_classes,
+                 0, 5.0, -10.0, -5.0, 2.0,
+                 output_dir);
+
+    const std::string vtp_file = output_dir + "/0/sim.1.vtp";
+    // Should still create file (implementation may handle mismatch)
+    ASSERT_TRUE(std::filesystem::exists(vtp_file));
+}

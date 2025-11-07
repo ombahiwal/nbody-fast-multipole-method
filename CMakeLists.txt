@@ -15,6 +15,7 @@ endif()
 # Define the library
 set(LIBRARY_SOURCES 
     src/octree.cpp
+    src/octree_pool.cpp
     src/barnes_hut.cpp
     src/integration.cpp
     src/io.cpp
@@ -32,6 +33,21 @@ target_compile_options(${LIBRARY_NAME} PUBLIC
         $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall -Wextra -Wpedantic -Werror>
         $<$<CXX_COMPILER_ID:MSVC>:/W4 /WX>
 )
+
+# Phase 1.1: Add aggressive optimization flags for Release builds
+if(CMAKE_BUILD_TYPE STREQUAL "Release")
+    target_compile_options(${LIBRARY_NAME} PRIVATE
+        $<$<CXX_COMPILER_ID:GNU,Clang>:
+            -O3                    # Maximum optimization
+            -march=native          # Optimize for current CPU architecture
+            -mtune=native          # Tune for current CPU
+            -ffast-math            # Fast math (slight precision trade-off)
+            -funroll-loops         # Unroll loops for better performance
+        >
+    )
+    message(STATUS "Release build: Added optimization flags (-O3 -march=native -ffast-math)")
+endif()
+
 target_compile_definitions(${LIBRARY_NAME} PUBLIC _USE_MATH_DEFINES)
 
 # Check for optional and necessary dependencies
@@ -58,6 +74,19 @@ target_link_libraries(${LIBRARY_NAME} PUBLIC MPI::MPI_CXX)
 # Create the executable
 add_executable(simulate src/main.cpp)
 target_link_libraries(simulate PRIVATE ${LIBRARY_NAME})
+
+# Phase 1.1: Apply optimization flags to executable (after creation)
+if(CMAKE_BUILD_TYPE STREQUAL "Release")
+    target_compile_options(simulate PRIVATE
+        $<$<CXX_COMPILER_ID:GNU,Clang>:
+            -O3 -march=native -mtune=native -ffast-math -funroll-loops
+        >
+    )
+endif()
+
+# Create orbital converter utility
+add_executable(orbital_converter src/orbital_converter.cpp)
+target_link_libraries(orbital_converter PRIVATE ${LIBRARY_NAME})
 
 # Add tests
 option(WITH_TESTS "Build the tests." ON)

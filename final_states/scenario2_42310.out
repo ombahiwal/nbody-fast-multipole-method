@@ -1,0 +1,61 @@
+==============================================================================
+Scenario 2: Maximum Bodies Simulation
+==============================================================================
+
+Working directory: /home/bahiwaor/2025/implementation
+
+Using default input file: data/scenario2_909981.csv
+Body count from filename: 909981
+
+Configuration:
+  Input file:     data/scenario2_909981.csv
+  Bodies:         909981
+  Nodes:          4
+  Threads/node:   8
+  Total threads:  32
+  dt:             1h
+  t_end:          1y
+  vs:             7d
+  vs_dir:         sim_s2
+  theta:          1.05
+
+==============================================================================
+Starting Simulation
+==============================================================================
+Command:
+  srun ./simulate \
+    --file ../data/scenario2_909981.csv \
+    --dt 1h \
+    --t_end 1y \
+    --vs 7d \
+    --vs_dir sim_s2 \
+    --theta 1.05
+
+SIMULATION_TIME: 1799.35
+TOTAL_TIME: 1802.44
+SUMMED_DIST: -148176 13463 56.8001
+
+==============================================================================
+0;32mSimulation Completed Successfully0m
+==============================================================================
+
+Verifying Output Files:
+
+0;32m Final state CSV: ../data/scenario2_save.csv0m
+   Bodies: 909981
+0;32m PVD file: sim_scenario2_909981_dt1h_tend1y_vs7d_bodies909981.pvd0m
+   VTP files: 212
+
+==============================================================================
+Summary
+==============================================================================
+  Bodies:         909981
+  Runtime:        1803s (30 minutes)
+  Output CSV:     ../data/scenario2_save.csv
+  Visualization:  sim_scenario2_909981_dt1h_tend1y_vs7d_bodies909981.pvd
+
+  Performance:    N/A μs per body per timestep
+
+==============================================================================
+0;32mScenario 2 Complete!0m
+==============================================================================
