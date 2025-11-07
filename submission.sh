@@ -1,4 +1,4 @@
 #!/bin/sh
-git clone ${REPOSITORY_URL} ${GROUP_NAME}
-cd ${GROUP_NAME} || exit
+git clone https://gitlab-sim.informatik.uni-stuttgart.de/bahiwaor/implementation.git bahiwaor
+cd bahiwaor || exit
 git checkout ${COMMIT_HASH}
