@@ -40,7 +40,8 @@ TEST_F(MPIEnergyTest, ComputesCorrectGlobalEnergies) {
         ke,
         pe,
         te,
-        virial
+        virial,
+        nullptr, 1.05, 1e-11  // Phase 3.3: octree_root, theta, softening (use nullptr for direct calculation)
     );
 
     // Kinetic energy zero; potential = -G*m1*m2/r = -1

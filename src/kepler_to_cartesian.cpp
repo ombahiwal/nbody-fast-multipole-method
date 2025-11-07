@@ -6,31 +6,28 @@
 #include <cmath>
 #include <random>
 #include <unordered_map>
-#include <iomanip> 
+#include <iomanip>
+#include <limits>
 #include <unordered_set>
 
 // Convert orbital elements to Cartesian state vectors
 Body* convertKeplerToCartesian(const OrbitalElements& elem) {
     
-    // Constants
-    const double G = 1.48812e-34; // Gravitational constant in AU^3 kg^-1 day^-2
-    const double mass_sun = 1.98847e30;     // Mass of the Sun in kg
-
-    // calculate mu (in AU and day)
-    double mu = G * mass_sun; // AU^3/day^2
-    // Convert angles from degrees to radians if necessary
-    // std::cout << "cKtoC: " << "mu = " <<  mu << std::endl;
+    // Use mu from orbital elements (can be different for satellites)
+    double mu = elem.mu;
+    
     double inclination = elem.inclination;
     double argOfPeriapsis = elem.argOfPeriapsis;
     double longOfAscNode = elem.longOfAscNode;
-    double meanAnomaly = elem.meanAnomaly; // this assumes t0 = t1 do I need to fix this
+    double meanAnomaly = elem.meanAnomaly;
 
-    // double desiredTime = 2451544.5; // Julian Date for J2000.0
-    // double deltaTime = desiredTime - elem.epoch; // Δt in days, elem.epoch is t0
-    // double meanMotion = sqrt(mu / pow(elem.semiMajorAxis, 3)); // Ensure a is in AU
-    // meanAnomaly += meanMotion * deltaTime;
-    // meanAnomaly = fmod(meanAnomaly, 2 * M_PI); // Normalize to [0, 2π]
-    // if (meanAnomaly < 0) meanAnomaly += 2 * M_PI;
+    // Propagate mean anomaly from epoch to reference time (J2000.0)
+    const double desiredTime = 2451544.5; // Julian Date for J2000.0
+    double deltaTime = desiredTime - elem.epoch; // Δt in days, elem.epoch is t0
+    double meanMotion = sqrt(mu / pow(elem.semiMajorAxis, 3)); // Ensure a is in AU
+    meanAnomaly += meanMotion * deltaTime;
+    meanAnomaly = fmod(meanAnomaly, 2 * M_PI); // Normalize to [0, 2π]
+    if (meanAnomaly < 0) meanAnomaly += 2 * M_PI;
 
 
     // Solve Kepler's Equation for Eccentric Anomaly (E)
@@ -111,7 +108,7 @@ Body* convertKeplerToCartesian(const OrbitalElements& elem) {
 }
 
 
-bool convertOrbitalElementsToCSV(const std::string& inputFilename, const std::string& outputFilename) {
+bool convertOrbitalElementsToCSV(const std::string& inputFilename, const std::string& outputFilename, bool filterMBA, int maxBodies, const std::vector<std::string>& excludeClasses) {
     std::ifstream inputFile(inputFilename);
     if (!inputFile.is_open()) {
         std::cerr << "Error opening input file: " << inputFilename << std::endl;
@@ -123,6 +120,9 @@ bool convertOrbitalElementsToCSV(const std::string& inputFilename, const std::st
         std::cerr << "Error opening output file: " << outputFilename << std::endl;
         return false;
     }
+
+    // Set precision in scientific notation for double precision
+    outputFile << std::setprecision(std::numeric_limits<double>::max_digits10);
 
     std::string line;
 
@@ -156,11 +156,20 @@ bool convertOrbitalElementsToCSV(const std::string& inputFilename, const std::st
 
     outputFile << "id,name,class,mass,pos_x,pos_y,pos_z,vel_x,vel_y,vel_z\n";
 
+    // Keep track of Sun-centric state vectors for non-satellites
+    std::unordered_map<std::string, Body> centralBodies;
+
     // Random number generator for albedo approximation
     std::random_device rd;
     std::mt19937 gen(rd());
     int id = 0;
+    int bodiesWritten = 0;  // Track number of bodies written to output
+    
     while (std::getline(inputFile, line)) {
+        // Check if we've reached the body limit (only applies if maxBodies > 0)
+        if (maxBodies > 0 && bodiesWritten >= maxBodies) {
+            break;  // Stop reading when limit is reached
+        }
         std::istringstream iss(line);
         std::vector<std::string> tokens;
         std::string token;
@@ -192,9 +201,35 @@ bool convertOrbitalElementsToCSV(const std::string& inputFilename, const std::st
             continue; // Skip if `class` is missing
         }
 
+        // Check if this class should be excluded
+        bool shouldExclude = false;
+        for (const auto& excludeClass : excludeClasses) {
+            if (classType == excludeClass) {
+                shouldExclude = true;
+                break;
+            }
+        }
+        if (shouldExclude) {
+            continue; // Skip excluded classes
+        }
+
+        // Determine central body (default to Sun if absent)
+        std::string centralBody = "Sun";
+        if (headerMap.count("central_body") && headerMap["central_body"] < tokens_size && !tokens[headerMap["central_body"]].empty()) {
+            centralBody = tokens[headerMap["central_body"]];
+        }
+
         // Extract or approximate `mass`
+        // Priority: 1) Direct mass, 2) GM (gravitational parameter), 3) diameter + density
         if (headerMap.count("mass") && headerMap["mass"] < tokens_size  && !tokens[headerMap["mass"]].empty()) {
             mass = std::stod(tokens[headerMap["mass"]]);
+        } else if (headerMap.count("GM") && headerMap["GM"] < tokens_size && !tokens[headerMap["GM"]].empty()) {
+            // Use GM (gravitational parameter) if available
+            // GM is typically in km³/s²
+            // G = 6.67430e-11 m³/(kg·s²) = 6.67430e-20 km³/(kg·s²)
+            double GM = std::stod(tokens[headerMap["GM"]]); // in km³/s²
+            const double G_SI = 6.67430e-20; // km³/(kg·s²)
+            mass = GM / G_SI; // in kg
         }
 
         // Extract or approximate `albedo`
@@ -216,7 +251,7 @@ bool convertOrbitalElementsToCSV(const std::string& inputFilename, const std::st
             } else if (classType == "CEN") {
                 dis = std::uniform_real_distribution<>(0.450, 0.750);
             } else if (classType == "TJN") {
-                dis = std::uniform_real_distribution<>(0.188, 0.124); // Check if range is reversed
+                dis = std::uniform_real_distribution<>(0.124, 0.188); // Jupiter Trojans albedo range
             } else if (classType == "TNO") {
                 dis = std::uniform_real_distribution<>(0.022, 0.130);
             }
@@ -241,6 +276,19 @@ bool convertOrbitalElementsToCSV(const std::string& inputFilename, const std::st
             std::cout << "Missing diameter for body: " << name << ". Approximated using albedo and H-magnitude.\n";
         }
 
+        // Filter MBA asteroids: must have diameter >= 10 km (requirement for Scenario 1 only)
+        // Skip MBA asteroids that don't meet the diameter requirement (if filter enabled)
+        if (filterMBA && classType == "MBA") {
+            if (diameter <= 0.0) {
+                // If diameter couldn't be determined, skip this MBA asteroid
+                continue;
+            }
+            if (diameter < 10.0) {
+                // Skip MBA asteroids with diameter < 10 km
+                continue;
+            }
+        }
+
         // Calculate mass if still missing
         if (mass == 0.0 && diameter > 0.0) {
             double rho;
@@ -257,7 +305,10 @@ bool convertOrbitalElementsToCSV(const std::string& inputFilename, const std::st
             // Calculate mass using the formula: mass = (4/3) * π * r³ * ρ
             mass = (4.0 / 3.0) * M_PI * std::pow(radius, 3) * rho; // in kg
             // std::cout << "Approximated mass for body: " << name << " using diameter and density.\n";
-        } else {
+        }
+        
+        // If mass is still zero, warn but continue
+        if (mass == 0.0) {
             std::cerr << "Mass could not be approximated for body: " << name
                     << ". Check if diameter and other properties are valid.\n";
         }
@@ -284,8 +335,28 @@ bool convertOrbitalElementsToCSV(const std::string& inputFilename, const std::st
             continue; // Skip if essential orbital elements are missing
         }
 
+        // For calculating mu, if it's a moon and we have its central body, use the central body's mass,
+        // otherwise use Sun's mass
+        const double G = 1.48812e-34; // Gravitational constant in AU^3 kg^-1 day^-2
+        const double mass_sun = 1.98847e30;     // Mass of the Sun in kg
+        double mu = (classType == "SAT" && centralBodies.count(centralBody))
+                    ? G * centralBodies[centralBody].mass
+                    : G * mass_sun;
+        elem.mu = mu;
+
         // Convert orbital elements to Cartesian state vectors
         Body* body = convertKeplerToCartesian(elem);
+
+        // If this is a moon, translate by its central body's state
+        if (classType == "SAT" && centralBodies.count(centralBody)) {
+            Body& parent = centralBodies[centralBody];
+            body->x  += parent.x;
+            body->y  += parent.y;
+            body->z  += parent.z;
+            body->vx += parent.vx;
+            body->vy += parent.vy;
+            body->vz += parent.vz;
+        }
 
         // Write state vectors to the output file
         outputFile << id << "," 
@@ -299,8 +370,16 @@ bool convertOrbitalElementsToCSV(const std::string& inputFilename, const std::st
                    << body->vy << ","   // vel_y
                    << body->vz << "\n"; // vel_z
 
-        // Clean up the dynamically allocated body
+        // If planet or dwarf planet, store the body for translating its moons later,
+        // we assume the planets and dwarf planets come first in the csv
+        // so we should have a proper map before getting to the moons
+        body->mass = mass;
+        if (classType == "PLA" || classType == "DWA") {
+            centralBodies[name] = *body;    // copy the Body into the map
+        }
+
         id++;
+        bodiesWritten++;  // Increment counter for each body written
         delete body;
     }
 
@@ -332,6 +411,11 @@ void combineCSVFiles(const std::string& inputFile1, const std::string& inputFile
         std::cerr << "Error: File 1 is empty or invalid!" << std::endl;
         return;
     }
+
+    // Insert Sun manually at origin with reference mass and epoch
+    // Sun/Sol must always be manually added at the coordinates origin
+    uniqueNames.insert("Sun");
+    output << currentID++ << ",Sun,STA,1.98847e+30,0,0,0,0,0,0\n";
 
     // Helper function to process a file
     auto processFile = [&](std::ifstream& file) {

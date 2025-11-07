@@ -5,8 +5,9 @@
 #include <cmath>
 #include <unordered_map>
 #include <iomanip>
+#include <limits>
 #include <cstring>
-#include <unordered_map>
+#include <stdexcept>
 #include <filesystem>
 
 // Global stable map for orbit_class strings
@@ -438,3 +439,40 @@ void updatePVDFile(const std::string &pvdFilename,
         std::cerr << "Error saving .pvd file: " << pvdFilename << std::endl;
     }
 }
+
+// Reference CSV functionality removed - not needed for simulation
+
+// function to save final simulation state to CSV with name, mass, positions, velocities
+void saveFinalStateCSV(const std::string& output_filename,
+                       const std::vector<double>& masses,
+                       const std::vector<Position>& positions,
+                       const std::vector<Velocity>& velocities,
+                       const std::vector<std::string>& names) {
+    std::ofstream file(output_filename);
+    if (!file.is_open()) {
+        std::cerr << "Error opening final state CSV file: " << output_filename << std::endl;
+        return;
+    }
+    
+    // Set precision for double precision
+    file << std::setprecision(std::numeric_limits<double>::max_digits10);
+    
+    // Write header: name,mass,x,y,z,vx,vy,vz
+    file << "name,mass,x,y,z,vx,vy,vz\n";
+    
+    // Write data for each body
+    for (size_t i = 0; i < masses.size(); ++i) {
+        file << names[i] << ","
+             << masses[i] << ","
+             << positions[i].x << ","
+             << positions[i].y << ","
+             << positions[i].z << ","
+             << velocities[i].vx << ","
+             << velocities[i].vy << ","
+             << velocities[i].vz << "\n";
+    }
+    
+    file.close();
+}
+
+// Reference CSV functionality removed - not needed for simulation

@@ -11,113 +11,145 @@ cmake ..
 make
 ```
 
-This builds the executable and tests, which you can run using `ctest`. To check test coverage, run
-`
-make coverage
-`
+This builds the executable (`simulate`) and orbital converter (`orbital_converter`), along with tests. Run tests using `ctest` or check coverage with `make coverage`.
 
 ---
 
 ## Approach
 
-- The root process broadcasts the total number of bodies, their masses, initial positions, and velocities to all MPI ranks using `MPI_Bcast`, so all ranks start with the same global data.  
-- Masses, positions, velocities, names, and orbit classes are distributed to MPI ranks using `MPI_Scatterv`, giving each rank a subset of bodies to handle.  
-- Each rank calculates the initial accelerations for its assigned bodies using their local data and global data (like positions and masses of all bodies) before entering the simulation loop.  
+The simulation uses a hybrid MPI + OpenMP parallelization strategy:
 
-Inside the simulation loop:
-
-- Each rank performs a full-step position update and a half-step velocity update for its assigned bodies.  
-- Updated positions are gathered globally across all ranks using `MPI_Allgatherv`, ensuring that every rank has the full updated state of all bodies needed for the next computation.  
-- A second half-step velocity update is performed to finalize the integration step.  
-- Accelerations are calculated for each body based on the updated global positions using the Barnes-Hut algorithm. 
-- Global kinetic and potential energies are calculated by summing contributions from all ranks using `MPI_Allreduce`.  
-- Each rank writes VTP files for its assigned bodies, while the root rank manages updates to the PVD file that aggregates all outputs. 
-
-The acceleration calculations, position, and velocity updates are parallelized with OpenMP. We tried parallel octree construction on multiple threads but didn't see performance gains (performs similarly or slightly worse). The implementation is included in this project.
+- **MPI Distribution**: Bodies are distributed across MPI ranks using `MPI_Scatterv`. Each rank maintains a complete copy of the octree for force calculations. Global positions are gathered every timestep using `MPI_Iallgatherv` (non-blocking) with communication overlapped with computation.
+- **OpenMP Parallelization**: Acceleration calculations, position/velocity updates, and octree operations are parallelized within each MPI rank using 8 threads per node (found to be optimal configuration). Thread affinity is configured for optimal cache performance.
+- **Simulation Loop**: Each timestep performs leapfrog integration (position update, velocity half-step, acceleration calculation, velocity half-step) with global position synchronization via non-blocking `MPI_Iallgatherv` overlapped with acceleration reset.
+- **Barnes-Hut Algorithm**: O(N log N) force calculation using spatial octree decomposition with incremental updates (O(N) center-of-mass updates instead of full rebuilds).
 
 ---
 
 ## Results
 
-The datasets (CSV) for Scenario 1 and Scenario 2 are in the `data` folder. The animation for scenario 1, the final timestep CSV files for both scenarios, along with screenshots from ParaView (with energy plot), are also in the same folder.
+The datasets (CSV files) for both scenarios are in the `data` folder. Final state CSV files and visualization outputs are generated during simulation.
 
 ### Scenario 1
 
-```bash
-srun --exclusive -N 4 ./simulate --file ../data/scenario1.csv --dt 1h --t_end 12y --vs 2d --vs_dir sim_s1 --theta 1.05 --log
-```
-The simulation took 25 minutes for ~19,000 bodies (1488.58 seconds for 19,054 bodies).
+**Solar System Simulation** (~19,054 bodies)
 
-**Note:** Use the `--log` option to monitor the simulation's progress. To limit the number of bodies, use the `--bodies` option. To get more information, use `--help`.
+Use the provided script:
+```bash
+./run_scenario1.sh
+```
+
+Or manually:
+```bash
+cd build
+srun --exclusive -N 4 ./simulate --file ../data/scenario1.csv --dt 1h --t_end 12y --vs 2d --vs_dir sim_s1 --theta 1.05
+```
+
+**Performance**: ~25 minutes (1,488 seconds) for 12 years of simulation on last run.
+
+**Output**: 
+- Final state: `data/scenario1_save.csv`
+- Visualization: `build/sim_scenario1_dt1h_tend12y_vs2d_bodies<count>.pvd` (in `build/` directory)
 
 ### Scenario 2
 
+**Maximum Bodies Simulation** (~909,981 bodies by default)
+
+Use the provided script:
 ```bash
-srun --exclusive -N 4 ./simulate --file ../data/scenario2_306051.csv --dt 1h --t_end 1y --vs 7d --vs_dir sim_s2 --theta 1.05
+./run_scenario2.sh [data/scenario2_<num_bodies>.csv]
 ```
 
-managed to simulate up to 300,000 bodies in under 30 minutes (1889 seconds for 306,051 bodies).
+The script defaults to `scenario2_909981.csv` if no file is specified. This dataset targets ~30 minutes runtime for a 1-year simulation.
 
-## Further Documentation
-
-- [Benchmarks](./documentation/benchmarks.md)
-- [Energy Plots / Trajectories](./documentation/energyplots.md)
-
-### Regenerate plots
-
-Generate Scenario 1 Runtime plots (example)
-
+Or manually:
 ```bash
-sbatch benchmark.sh ../data/scenario1.csv 1h 1d 1d 1.05
+cd build
+srun --exclusive -N 4 ./simulate --file ../data/scenario2_909981.csv --dt 1h --t_end 1y --vs 7d --vs_dir sim_s2 --theta 1.05
 ```
 
-Generate Scenario 2 Runtime plots (default)
+**Performance**: ~30min (1799.35s) for 1 year of simulation with 909,981 bodies on the latest run.
 
-```bash
-sbatch benchmark.sh
-```
+**Output**:
+- Final state: `data/scenario2_save.csv`
+- Visualization: `build/sim_s2/sim_scenario2_909981_dt1h_tend1y_vs7d_bodies909981.pvd`
 
-Generate energy plots for scenario 1 and 2
 
-```bash
-python energy_plots/energyplots.py ./build/sim_s1 ./energy_plots/sim_s1
-```
+## Performance Analysis and Benchmarks
 
-```bash
-python energy_plots/energyplots.py ./build/sim_s2 ./energy_plots/sim_s2
-```
+### Key Performance Insights
 
-# Parallel N-body Simulation
+- **Optimal Configuration**: 4 MPI nodes × 8 OpenMP threads per node (32 total threads)
+- **Thread Count**: 8 threads per node optimal (memory bandwidth limits scaling beyond 8)
+- **Node Scaling**: 88% efficiency (1→2 nodes), 89% efficiency (2→3 nodes)
+- **θ Parameter**: θ = 1.05 provides best balance between speed and accuracy
+- **Scaling**: Near-linear scaling with number of bodies (O(N log N) complexity)
 
-[![pipeline status](https://gitlab-sim.informatik.uni-stuttgart.de/bahiwaor/implementation/-/badges/main/pipeline.svg)](https://gitlab.com/<NAMESPACE>/<PROJECT>/pipelines)
-[![coverage report](https://gitlab-sim.informatik.uni-stuttgart.de/bahiwaor/implementation/-/badges/main/coverage.svg)](https://gitlab.com/<NAMESPACE>/<PROJECT>/-/pipelines)
+### Profiling / Optimizations over code from previous semester
+
+I profiled the code to identify bottlenecks and made several optimizations:
+
+**Major Bottlenecks Found:**
+1. **Octree rebuild overhead**: The octree was being rebuilt every timestep (O(N log N) cost), which was a major bottleneck.
+2. **MPI communication blocking**: Blocking MPI calls were waiting idly while communication happened.
+3. **Memory allocation overhead**: Frequent allocation/deallocation of octree nodes caused performance issues.
+4. **Redundant computations**: Accelerations were being reset twice per timestep.
+
+**Optimizations :**
+1. **Incremental octree updates**: Instead of rebuilding the octree every timestep, it nwo updates center-of-mass values incrementally (which is O(N) instead of O(N log N)). This provides significant speedup for large simulations.
+2. **MPI communication overlap**: Switched to non-blocking `MPI_Iallgatherv` and overlap communication with local computation (accelerations reset) to hide communication latency.
+3. **Memory pool for octree nodes**: Implemented a memory pool to reuse octree nodes, reducing allocation overhead.
+4. **Removed redundant work**: Eliminated duplicate acceleration resets and optimized OpenMP scheduling for better load balancing.
+
+These optimizations resulted in substantial performance improvements, especially for simulation with 300k+ bodies.
+
+### Code coverage
+
+The [LCOV code coverage report](/coverage.info.pdf) is saved as a pdf  
+
+### Benchmark Script
+
+`
+./benchmark.sh
+`
+Benchmark scripts are located in the `benchmark/` directory. For detailed performance analysis, see [documentation/benchmarks.md](/benchmark/benchmarks.md).
 
 ## Directory Structure
 
-```bash
-Phase1_Submission/
-├── submission.sh              # Clone & checkout script for automated grading
-├── README.md                  # Project overview and instructions
-├── data/                      # Input and final-state CSV files
-│   ├── scenario1_<N>.csv      # Provided Scenario 1 input
-│   ├── scenario1_save.csv     # Scenario 1 final-state output
-│   ├── scenario2_<M>.csv      # Custom Scenario 2 input
-│   ├── scenario1.avi          # Scenario 1 screen recording
-│   └── scenario2_save.csv     # Scenario 2 final-state output
-├── src/                      # Source code and utilities
-├── include/                      
-├── tests/                      
-├── benchmark/                 # Scenario 2 performance outputs
-│   └── scenario2_<…>/
-│       ├── vs_outputs/        # VTK output files (.pvd, .vtp) when running the benchmark script
-│       ├── plot_bodies.png
-│       ├── plot_threads.png
-│       ├── plot_nodes.png
-│       └── plot_theta.png
-├── energy_plots/              # Energy vs. time plots for both scenarios
-│   ├── sim_s1/             # Scenario 1 energy outputs
-│   └── sim_s2/             # Scenario 2 energy outputs
-├── documentation/              # Energy vs. time plots for both scenarios
-│   ├── benchmarks.md          
-│   └── energyplots.md
+```
+implementation/
+├── README.md                  # This file
+├── run_scenario1.sh           # Scenario 1 execution script
+├── run_scenario2.sh           # Scenario 2 execution script
+├── submission.sh              # Submission script
+├── benchmark.sh               # Benchmark script
+├── data/                      # Input and output CSV files
+│   ├── scenario1.csv         # Scenario 1 input
+│   ├── scenario2_<N>.csv     # Scenario 2 input (e.g., scenario2_909981.csv)
+│   └── original_data/        # Original input data files (not included / in .gitignore)
+│       ├── scenario1/         # Scenario 1 original data
+│       └── scenario2/         # Scenario 2 original data
+├── src/                       # Source code
+├── include/                   # Header files
+├── tests/                     # Unit tests
+├── benchmark/                 # Benchmark scripts and results
+│   ├── benchmarks.md          # Performance analysis and benchmarks
+│   ├── compare_benchmarks.py  # Benchmark comparison scripts
+│   ├── enhanced_benchmark.py  # Enhanced benchmarking tools
+│   └── scenario2_<N>__dt_1h_tend_1d_vs_1d_theta_1.05/  # Benchmark result folders
+│       ├── data_*.dat         # Benchmark data files
+│       └── plot_*.png         # Benchmark plots
+├── build/                     # Build directory (generated)
+│   ├── simulate              # Main executable
+│   ├── orbital_converter     # Orbital elements converter
+│   └── tests/                # Test executables
+├── energy_plots/              # Energy analysis and plots
+│   ├── energyplots.py        # Energy extraction and plotting script
+│   ├── energyplots.md        # Energy plots documentation
+│   ├── scenario1/            # Scenario 1 energy plots and CSV
+│   └── scenario2/            # Scenario 2 energy plots and CSV
+├── final_states/              # Final simulation states and outputs as a part of submittion
+│   ├── scenario1_save.csv    # Scenario 1 final state
+│   ├── scenario2_save.csv    # Scenario 2 final state
+│   └── *.out, *.png, *.avi   # Additional output files for submission
 ```

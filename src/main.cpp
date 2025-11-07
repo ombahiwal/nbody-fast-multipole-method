@@ -11,11 +11,14 @@
 #include "body.h"
 #include "io.h"
 #include "barnes_hut.h"
+#include "octree_pool.h"
 #include "integration.h"
+#include "octree.h"
 #include "cxxopts.hpp"
 #include "logger.h"
 #include "tinyxml2.h"
 #include "parse_time.h"
+#include <stdexcept>
 
 namespace fs = std::filesystem;
 
@@ -31,6 +34,19 @@ int main(int argc, char* argv[]) {
         std::cerr << "mpi does not provide the required threading level" << std::endl;
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
+
+    // Optimization: OpenMP Affinity and Thread Binding
+    // Thread affinity is set via environment variables (OMP_PROC_BIND, OMP_PLACES)
+    // For best performance, set these before running:
+    //   export OMP_PROC_BIND=close
+    //   export OMP_PLACES=cores
+    // This binds threads to cores to reduce thread migration and improve cache performance
+    #ifdef _OPENMP
+    // Ensure thread count is set (can be overridden by OMP_NUM_THREADS)
+    if (getenv("OMP_NUM_THREADS") == nullptr) {
+        omp_set_num_threads(omp_get_max_threads());
+    }
+    #endif
 
     auto total_start = MPI_Wtime(); // start timing the total process
 
@@ -87,6 +103,8 @@ int main(int argc, char* argv[]) {
 
         // check if logging is enabled
         logging_enabled = result.count("log");
+
+        // Reference CSV options removed - not needed for simulation
 
         // get input filename
         if (result.count("file")) {
@@ -177,6 +195,23 @@ int main(int argc, char* argv[]) {
         velocities.resize(num_bodies);
         names.resize(num_bodies);
         orbit_classes.resize(num_bodies);
+    }
+
+    // Phase 2.1: Incremental octree update - keep octree alive across timesteps
+    // Phase 3.2: Memory pool for octree nodes
+    // For large datasets, use a reasonable initial pool size
+    // The pool will grow automatically as needed, but we start with a moderate size
+    // to avoid allocating too much memory upfront
+    size_t pool_size = std::min(static_cast<size_t>(65536), std::max(static_cast<size_t>(8192), static_cast<size_t>(num_bodies / 20)));
+    OctreeNode* octree_root = nullptr;
+    OctreeNodePool* octree_pool = nullptr;
+    try {
+        octree_pool = new OctreeNodePool(pool_size);
+    } catch (const std::bad_alloc& e) {
+        if (rank == 0) {
+            std::cerr << "ERROR: Failed to allocate memory pool: " << e.what() << std::endl;
+        }
+        MPI_Abort(MPI_COMM_WORLD, 1);
     }
 
     // broadcast masses and positions to all processes
@@ -277,7 +312,11 @@ int main(int argc, char* argv[]) {
 
     // compute initial accelerations
     std::vector<Acceleration> local_accelerations(local_n);
-    computeAccelerations(masses, positions, local_masses, local_positions, local_accelerations, G, theta, softening);
+    computeAccelerations(masses, positions, local_masses, local_positions, local_accelerations, G, theta, softening, octree_root, octree_pool);
+
+    // Optimization: MPI Communication Pattern - Use optimized collectives
+    // For Iallgatherv, we ensure proper buffer alignment and reuse patterns
+    // The communication is already overlapped with computation (see below)
 
     // main simulation loop
     while (t < t_end_val) {
@@ -288,30 +327,51 @@ int main(int argc, char* argv[]) {
         t += dt_val;
         step++;
 
-        // gather updated positions from all processes for next acceleration calculation
-        MPI_Allgatherv(local_positions.data(), local_n, MPI_VECTOR,
-                    positions.data(), sendcounts.data(), displs.data(), MPI_VECTOR,
-                    MPI_COMM_WORLD);
+        // Optimization: MPI Communication Pattern - Use non-blocking collectives with proper overlap
+        // Phase 2.2: Overlap MPI communication with computation
+        // Start non-blocking gather of positions - this allows communication to proceed while we do other work
+        MPI_Request gather_request;
+        MPI_Iallgatherv(local_positions.data(), local_n, MPI_VECTOR,
+                        positions.data(), sendcounts.data(), displs.data(), MPI_VECTOR,
+                        MPI_COMM_WORLD, &gather_request);
+        
+        // While communication is in progress, do local work that doesn't need global positions
+        // Reset accelerations in parallel (this doesn't need global positions)
+        size_t n = local_positions.size();
+        #pragma omp parallel for schedule(static)
+        for (size_t i = 0; i < n; ++i) {
+            local_accelerations[i].ax = 0.0;
+            local_accelerations[i].ay = 0.0;
+            local_accelerations[i].az = 0.0;
+        }
+        
+        // Wait for gather to complete before using positions
+        MPI_Wait(&gather_request, MPI_STATUS_IGNORE);
 
-        // compute new accelerations based on updated positions
-        computeAccelerations(masses, positions, local_masses, local_positions, local_accelerations, G, theta, softening);
+        // Phase 2.1: Compute new accelerations with incremental octree update
+        // Optimization: Accelerations are already reset above, computeAccelerations no longer resets them (redundancy removed)
+        computeAccelerations(masses, positions, local_masses, local_positions, local_accelerations, G, theta, softening, octree_root, octree_pool);
 
         // update velocities by another half step using new accelerations
-        #pragma omp parallel for
+        // Phase 2.3: Optimize OpenMP scheduling - static for uniform work distribution
+        const double dt_half = dt_val * 0.5;  // Pre-compute constant
+        #pragma omp parallel for schedule(static)
         for (int i = 0; i < local_n; i++) {
-            local_velocities[i].vx += local_accelerations[i].ax * dt_val * 0.5;
-            local_velocities[i].vy += local_accelerations[i].ay * dt_val * 0.5;
-            local_velocities[i].vz += local_accelerations[i].az * dt_val * 0.5;
+            local_velocities[i].vx += local_accelerations[i].ax * dt_half;
+            local_velocities[i].vy += local_accelerations[i].ay * dt_half;
+            local_velocities[i].vz += local_accelerations[i].az * dt_half;
         }
 
         // check if it's time to save visualization data
         if (t >= vs_counter * vs_val) {
   
             // compute global energies
+            // Phase 3.3: Pass octree_root to enable Barnes-Hut potential energy calculation
             double kinetic_energy = 0.0, potential_energy = 0.0, total_energy = 0.0, virial_equilibrium = 0.0;
             computeGlobalEnergiesParallel(masses, positions, local_velocities, G,
                                         rank, size, displs, sendcounts, local_n,
-                                        kinetic_energy, potential_energy, total_energy, virial_equilibrium);
+                                        kinetic_energy, potential_energy, total_energy, virial_equilibrium,
+                                        octree_root, theta, softening);
 
             int body_id_offset = displs[rank];
             // write the current state to vtp file
@@ -340,6 +400,21 @@ int main(int argc, char* argv[]) {
     auto simulation_end = MPI_Wtime(); // end simulation timing
     LOG(0, "simulation completed.");
 
+    // Phase 3.2: Clean up octree root via pool (was kept alive for incremental updates)
+    if (octree_root != nullptr && octree_pool != nullptr) {
+        octree_pool->deallocate(octree_root);
+        octree_root = nullptr;
+    }
+    
+    // Clean up memory pool (must happen before MPI_Finalize)
+    delete octree_pool;
+    octree_pool = nullptr;
+
+    // Gather final velocities from all processes for final state saving
+    MPI_Allgatherv(local_velocities.data(), local_n, MPI_VECTOR,
+                   velocities.data(), sendcounts.data(), displs.data(), MPI_VECTOR,
+                   MPI_COMM_WORLD);
+
     // output timing information and summed up distances
     if (rank == 0) {
         double dx = 0.0, dy = 0.0, dz = 0.0;
@@ -348,6 +423,31 @@ int main(int argc, char* argv[]) {
             dy += positions[i].y;
             dz += positions[i].z;
         }
+
+        // Reference CSV functionality removed - not needed for simulation
+
+        // Save final state CSV with name, mass, positions, velocities
+        // Extract scenario number (scenario1 or scenario2) from input filename
+        // to ensure output is scenario1_save.csv or scenario2_save.csv per requirements
+        namespace fs = std::filesystem;
+        fs::path input_path(filename);
+        std::string input_stem = input_path.stem().string();
+        
+        // Extract scenario name (scenario1 or scenario2) from input filename
+        // This handles cases like "scenario2_converted.csv" -> "scenario2_save.csv"
+        std::string scenario_name;
+        if (input_stem.find("scenario1") == 0) {
+            scenario_name = "scenario1";
+        } else if (input_stem.find("scenario2") == 0) {
+            scenario_name = "scenario2";
+        } else {
+            // Fallback: use input stem as-is if pattern doesn't match
+            scenario_name = input_stem;
+        }
+        
+        std::string output_filename = (input_path.parent_path() / (scenario_name + "_save.csv")).string();
+        saveFinalStateCSV(output_filename, masses, positions, velocities, names);
+        LOG(0, "saved final state to " << output_filename);
 
         std::cout << "SIMULATION_TIME: " << (simulation_end - simulation_start) << std::endl;
         std::cout << "TOTAL_TIME: " << (MPI_Wtime() - total_start) << std::endl;

@@ -66,3 +66,45 @@ TEST(LeapfrogIntegrationTest, MultipleBodies) {
     EXPECT_DOUBLE_EQ(velocities[1].vy, 1.0);
     EXPECT_DOUBLE_EQ(velocities[1].vz, 0.0);
 }
+
+// ==================== Edge Case Tests ====================
+
+TEST(LeapfrogIntegrationTest, EmptyVectors) {
+    std::vector<Position> positions;
+    std::vector<Velocity> velocities;
+    std::vector<Acceleration> accelerations;
+    
+    // Should handle empty vectors gracefully
+    leapfrogIntegration(positions, velocities, accelerations, 1.0);
+    
+    EXPECT_TRUE(positions.empty());
+    EXPECT_TRUE(velocities.empty());
+}
+
+TEST(LeapfrogIntegrationTest, ZeroDt) {
+    std::vector<Position> positions = {{1.0, 2.0, 3.0}};
+    std::vector<Velocity> velocities = {{0.1, 0.2, 0.3}};
+    std::vector<Acceleration> accelerations = {{0.01, 0.02, 0.03}};
+    
+    Position initial_pos = positions[0];
+    Velocity initial_vel = velocities[0];
+    
+    leapfrogIntegration(positions, velocities, accelerations, 0.0);
+    
+    // With dt=0, positions and velocities should remain unchanged
+    EXPECT_DOUBLE_EQ(positions[0].x, initial_pos.x);
+    EXPECT_DOUBLE_EQ(velocities[0].vx, initial_vel.vx);
+}
+
+TEST(LeapfrogIntegrationTest, NegativeDt) {
+    std::vector<Position> positions = {{1.0, 2.0, 3.0}};
+    std::vector<Velocity> velocities = {{0.1, 0.2, 0.3}};
+    std::vector<Acceleration> accelerations = {{0.01, 0.02, 0.03}};
+    
+    Position initial_pos = positions[0];
+    
+    leapfrogIntegration(positions, velocities, accelerations, -0.5);
+    
+    // Should handle negative dt (backward integration)
+    EXPECT_NE(positions[0].x, initial_pos.x);
+}

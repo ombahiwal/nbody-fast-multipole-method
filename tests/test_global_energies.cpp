@@ -25,7 +25,8 @@ TEST(GlobalEnergiesTest, TwoBodyKnownEnergies) {
       rank, size,
       displs, sendcounts,
       /*local_n=*/2,
-      ke, pe, te, vir
+      ke, pe, te, vir,
+      nullptr, 1.05, 1e-11  // Phase 3.3: octree_root, theta, softening (use nullptr for direct calculation)
     );
 
     // Kinetic = 0, Potential = -G*m1*m2/r = -1

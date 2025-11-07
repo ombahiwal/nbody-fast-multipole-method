@@ -9,17 +9,21 @@ void leapfrogIntegration(std::vector<Position>& positions,
                          double dt) {
     int n = velocities.size();
 
-    #pragma omp parallel for
+    // Phase 1.2: Removed unnecessary acceleration zero-check
+    // Compiler will optimize the multiplication by zero
+    const double dt_half = dt * 0.5;  // Phase 1.5: Pre-compute constant
+    
+    // Phase 2.3: Optimize OpenMP scheduling - static for uniform work
+    // Phase 3.1: Compiler auto-vectorization with -O3 -march=native handles SIMD
+    // The loop structure is already vectorization-friendly
+    #pragma omp parallel for schedule(static)
     for (int i = 0; i < n; ++i) {
-        // Only update velocity if acceleration is non-zero
-        if (accelerations[i].ax != 0 || accelerations[i].ay != 0 || accelerations[i].az != 0) {
-            // Half-step velocity updates based on acceleration
-            velocities[i].vx += accelerations[i].ax * dt * 0.5;
-            velocities[i].vy += accelerations[i].ay * dt * 0.5;
-            velocities[i].vz += accelerations[i].az * dt * 0.5;
-        }
+        // Half-step velocity updates based on acceleration
+        velocities[i].vx += accelerations[i].ax * dt_half;
+        velocities[i].vy += accelerations[i].ay * dt_half;
+        velocities[i].vz += accelerations[i].az * dt_half;
 
-        // Regardless of acceleration, update position based on velocity
+        // Update position based on velocity
         positions[i].x += velocities[i].vx * dt;
         positions[i].y += velocities[i].vy * dt;
         positions[i].z += velocities[i].vz * dt;

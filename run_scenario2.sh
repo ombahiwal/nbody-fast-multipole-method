@@ -1,0 +1,280 @@
+#!/bin/bash
+# =============================================================================
+# Scenario 2: Maximum Bodies Simulation
+# =============================================================================
+# This script runs Scenario 2 simulation as specified in the project PDF.
+# 
+# Usage:
+#   On cluster: sbatch run_scenario2.sh
+#   Direct run: srun --exclusive -N 4 bash run_scenario2.sh
+#
+# Requirements:
+#   - Must be run from project root directory
+#   - Build directory must exist with compiled executables
+#   - Input file: data/scenario2_{num_bodies}.csv (e.g., scenario2_299981.csv)
+#
+# Output:
+#   - Final state CSV: data/scenario2_save.csv
+#   - Visualization files: build/sim_s2/*.pvd and build/sim_s2/*.vtp
+# =============================================================================
+
+# SLURM directives for resource allocation
+#SBATCH --job-name=scene2
+#SBATCH --nodes=4
+#SBATCH --ntasks-per-node=1
+#SBATCH --cpus-per-task=8
+#SBATCH --time=24:00:00
+#SBATCH --output=scenario2_%j.out
+#SBATCH --error=scenario2_%j.err
+
+set -e  # Exit on error
+
+# Script directory (project root)
+# Get absolute path to script directory, handling both direct execution and sbatch
+if [ -n "$SLURM_SUBMIT_DIR" ]; then
+    # Running under SLURM - use submission directory
+    SCRIPT_DIR="$SLURM_SUBMIT_DIR"
+elif [ -n "${BASH_SOURCE[0]}" ]; then
+    # Direct execution - get script directory
+    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+else
+    # Fallback to current directory
+    SCRIPT_DIR="$(pwd)"
+fi
+
+# Change to project root directory
+cd "$SCRIPT_DIR" || {
+    echo "Error: Cannot change to script directory: $SCRIPT_DIR" >&2
+    exit 1
+}
+
+# Color codes for output
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+RED='\033[0;31m'
+NC='\033[0m' # No Color
+
+echo "=============================================================================="
+echo "Scenario 2: Maximum Bodies Simulation"
+echo "=============================================================================="
+echo ""
+echo "Working directory: $(pwd)"
+echo ""
+
+# Verify we're in the project root
+if [ ! -f "CMakeLists.txt" ]; then
+    echo -e "${RED}Error: Must run from project root directory${NC}"
+    echo "Current directory: $(pwd)"
+    echo "Expected file: CMakeLists.txt"
+    echo "Script directory: $SCRIPT_DIR"
+    exit 1
+fi
+
+# Verify build directory exists
+if [ ! -d "build" ]; then
+    echo -e "${RED}Error: Build directory not found. Please build the project first:${NC}"
+    echo "  mkdir build && cd build && cmake .. && make"
+    exit 1
+fi
+
+# Verify executable exists
+if [ ! -f "build/simulate" ]; then
+    echo -e "${RED}Error: Executable not found. Please build the project first:${NC}"
+    echo "  cd build && cmake .. && make"
+    exit 1
+fi
+
+# Find scenario2 input file (supports scenario2_{num_bodies}.csv pattern)
+INPUT_FILE=""
+if [ -n "$1" ]; then
+    # If file provided as argument, use it
+    if [ -f "$1" ]; then
+        INPUT_FILE="$1"
+    else
+        echo -e "${RED}Error: Specified file not found: $1${NC}"
+        exit 1
+    fi
+else
+    # Default to scenario2_909981.csv (for 30-minute runtime target)
+    DEFAULT_FILE="data/scenario2_909981.csv"
+    if [ -f "$DEFAULT_FILE" ]; then
+        INPUT_FILE="$DEFAULT_FILE"
+        echo "Using default input file: $INPUT_FILE"
+    else
+        # Fallback: Auto-detect scenario2 file (largest number)
+        SCENARIO2_FILES=$(ls -1 data/scenario2_*.csv 2>/dev/null | grep -E "scenario2_[0-9]+\.csv$" | sort -V | tail -1)
+        if [ -n "$SCENARIO2_FILES" ]; then
+            INPUT_FILE="$SCENARIO2_FILES"
+            echo "Auto-detected input file: $INPUT_FILE"
+        else
+            echo -e "${YELLOW}Warning: No scenario2_{num_bodies}.csv file found${NC}"
+            echo "Looking for files matching pattern: data/scenario2_*.csv"
+            echo ""
+            echo "Available files:"
+            ls -1 data/scenario2*.csv 2>/dev/null || echo "  (none found)"
+            echo ""
+            echo "Please specify input file:"
+            echo "  $0 data/scenario2_909981.csv"
+            exit 1
+        fi
+    fi
+fi
+
+# Verify input file exists
+if [ ! -f "$INPUT_FILE" ]; then
+    echo -e "${RED}Error: Input file not found: $INPUT_FILE${NC}"
+    exit 1
+fi
+
+# Extract body count from filename (scenario2_{num_bodies}.csv)
+BODY_COUNT=$(basename "$INPUT_FILE" | sed 's/scenario2_\([0-9]*\)\.csv/\1/')
+if [ -z "$BODY_COUNT" ] || [ "$BODY_COUNT" = "$(basename "$INPUT_FILE")" ]; then
+    # Fallback: count bodies in file
+    BODY_COUNT=$(tail -n +2 "$INPUT_FILE" 2>/dev/null | wc -l | tr -d ' ')
+    echo "Body count from file: $BODY_COUNT"
+else
+    echo "Body count from filename: $BODY_COUNT"
+fi
+
+# Set OpenMP environment for optimal performance
+export OMP_NUM_THREADS=8
+export OMP_PROC_BIND=close
+export OMP_PLACES=cores
+
+echo ""
+echo "Configuration:"
+echo "  Input file:     $INPUT_FILE"
+echo "  Bodies:         $BODY_COUNT"
+echo "  Nodes:          4"
+echo "  Threads/node:   8"
+echo "  Total threads:  32"
+echo "  dt:             1h"
+echo "  t_end:          1y"
+echo "  vs:             7d"
+echo "  vs_dir:         sim_s2"
+echo "  theta:          1.05"
+echo ""
+
+# Create output directory if it doesn't exist
+mkdir -p build/sim_s2
+
+# Navigate to build directory
+cd build
+
+echo "=============================================================================="
+echo "Starting Simulation"
+echo "=============================================================================="
+echo "Command:"
+if [ -n "$SLURM_JOB_ID" ]; then
+    echo "  srun ./simulate \\"
+else
+    echo "  srun --exclusive -N 4 ./simulate \\"
+fi
+echo "    --file ../$INPUT_FILE \\"
+echo "    --dt 1h \\"
+echo "    --t_end 1y \\"
+echo "    --vs 7d \\"
+echo "    --vs_dir sim_s2 \\"
+echo "    --theta 1.05"
+echo ""
+
+# Run simulation with timing
+# When running via sbatch, srun will use the allocated nodes from #SBATCH directives
+# When running directly, use explicit -N 4 flag
+if [ -n "$SLURM_JOB_ID" ]; then
+    # Running under SLURM - use allocated nodes
+    START_TIME=$(date +%s)
+    srun ./simulate \
+        --file "../$INPUT_FILE" \
+        --dt 1h \
+        --t_end 1y \
+        --vs 7d \
+        --vs_dir sim_s2 \
+        --theta 1.05
+    EXIT_CODE=$?
+else
+    # Direct execution - explicitly request 4 nodes
+    START_TIME=$(date +%s)
+    srun --exclusive -N 4 ./simulate \
+        --file "../$INPUT_FILE" \
+        --dt 1h \
+        --t_end 1y \
+        --vs 7d \
+        --vs_dir sim_s2 \
+        --theta 1.05
+    EXIT_CODE=$?
+fi
+END_TIME=$(date +%s)
+ELAPSED=$((END_TIME - START_TIME))
+
+echo ""
+echo "=============================================================================="
+if [ $EXIT_CODE -eq 0 ]; then
+    echo -e "${GREEN}Simulation Completed Successfully${NC}"
+else
+    echo -e "${RED}Simulation Failed with exit code $EXIT_CODE${NC}"
+    exit $EXIT_CODE
+fi
+echo "=============================================================================="
+echo ""
+
+# Verify output files
+echo "Verifying Output Files:"
+echo ""
+
+# Check final state CSV
+FINAL_CSV="../data/scenario2_save.csv"
+if [ -f "$FINAL_CSV" ]; then
+    echo -e "${GREEN} Final state CSV: $FINAL_CSV${NC}"
+    # Count lines (bodies + header)
+    OUTPUT_BODIES=$(tail -n +2 "$FINAL_CSV" 2>/dev/null | wc -l | tr -d ' ')
+    echo "   Bodies: $OUTPUT_BODIES"
+    if [ "$OUTPUT_BODIES" != "$BODY_COUNT" ]; then
+        echo -e "${YELLOW}   Warning: Body count mismatch (input: $BODY_COUNT, output: $OUTPUT_BODIES)${NC}"
+    fi
+else
+    echo -e "${YELLOW}⚠️  Warning: Final state CSV not found: $FINAL_CSV${NC}"
+fi
+
+# Check PVD file (construct filename matching main.cpp pattern)
+# Pattern: sim_{input_stem}_dt{dt}_tend{t_end}_vs{vs}_bodies{num_bodies}.pvd
+INPUT_STEM=$(basename "$INPUT_FILE" .csv)
+PVD_FILE="sim_${INPUT_STEM}_dt1h_tend1y_vs7d_bodies${BODY_COUNT}.pvd"
+if [ -f "$PVD_FILE" ]; then
+    echo -e "${GREEN} PVD file: $PVD_FILE${NC}"
+    # Count VTP files
+    VTP_COUNT=$(find sim_s2 -name "*.vtp" 2>/dev/null | wc -l | tr -d ' ')
+    echo "   VTP files: $VTP_COUNT"
+    # Expected VTP files (1 year / 7 days = ~52 files + 1 initial)
+    EXPECTED_VTP=$((8760 / 168 + 1))  # 1 year / 7 days in hours
+    if [ "$VTP_COUNT" -lt $((EXPECTED_VTP - 5)) ]; then
+        echo -e "${YELLOW}   Warning: Expected ~$EXPECTED_VTP VTP files, found $VTP_COUNT${NC}"
+    fi
+else
+    echo -e "${YELLOW}⚠️  Warning: PVD file not found: $PVD_FILE${NC}"
+    echo "   Looking in: $(pwd)"
+    echo "   Available PVD files:"
+    ls -1 sim_*.pvd 2>/dev/null | head -5 || echo "   (none found)"
+fi
+
+echo ""
+echo "=============================================================================="
+echo "Summary"
+echo "=============================================================================="
+echo "  Bodies:         $BODY_COUNT"
+echo "  Runtime:        ${ELAPSED}s ($(($ELAPSED / 60)) minutes)"
+echo "  Output CSV:     $FINAL_CSV"
+echo "  Visualization:  $PVD_FILE"
+echo ""
+
+# Performance metrics
+if [ "$BODY_COUNT" -gt 0 ] && [ "$ELAPSED" -gt 0 ]; then
+    TIME_PER_BODY=$(echo "scale=2; $ELAPSED * 1000000 / $BODY_COUNT / 8760" | bc 2>/dev/null || echo "N/A")
+    echo "  Performance:    $TIME_PER_BODY μs per body per timestep"
+fi
+
+echo ""
+echo "=============================================================================="
+echo -e "${GREEN}Scenario 2 Complete!${NC}"
+echo "=============================================================================="
+
