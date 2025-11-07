@@ -15,7 +15,7 @@ cache:
     - build/
 
 stages:
-
+  - build
   - test
   - coverage
 
