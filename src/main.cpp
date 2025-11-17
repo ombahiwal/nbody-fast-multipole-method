@@ -310,10 +310,6 @@ int main(int argc, char* argv[]) {
     std::vector<Acceleration> local_accelerations(local_n);
     computeAccelerations(masses, positions, local_masses, local_positions, local_accelerations, G, theta, softening, octree_root, octree_pool);
 
-    // Optimization: MPI Communication Pattern - Use optimized collectives
-    // For Iallgatherv, we ensure proper buffer alignment and reuse patterns
-    // The communication is already overlapped with computation (see below)
-
     // main simulation loop
     while (t < t_end_val) {
         // perform leapfrog integration, update positions and half-step velocities
