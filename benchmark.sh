@@ -99,11 +99,94 @@ plot_nodes_file="$benchmark_dir/plot_nodes.png"
 data_theta_file="$benchmark_dir/data_theta.dat"
 plot_theta_file="$benchmark_dir/plot_theta.png"
 
+# Final-state storage for theta comparisons
+final_states_dir="$benchmark_dir/final_states"
+mkdir -p "$final_states_dir"
+distance_sample_limit=${THETA_DIFF_SAMPLE:-0}
+
+# Helpers --------------------------------------------------------------------
+determine_save_file() {
+    local input_path="$1"
+    local dir
+    dir=$(dirname "$input_path")
+    local stem
+    stem=$(basename "$input_path")
+    stem="${stem%.*}"
+    local scenario_name="$stem"
+    if [[ "$stem" == scenario1* ]]; then
+        scenario_name="scenario1"
+    elif [[ "$stem" == scenario2* ]]; then
+        scenario_name="scenario2"
+    fi
+    echo "${dir}/${scenario_name}_save.csv"
+}
+
+sanitize_label() {
+    echo "$1" | tr '.' '_' | tr ':' '_'
+}
+
+copy_final_state() {
+    local destination="$1"
+    if [ ! -f "$save_file_path" ]; then
+        echo "Warning: final state file not found at $save_file_path" >&2
+        return 1
+    fi
+    cp "$save_file_path" "$destination"
+}
+
+distance_sum_from_files() {
+    local reference_file="$1"
+    local candidate_file="$2"
+    local limit="$3"
+    python3 - "$reference_file" "$candidate_file" "$limit" <<'PY'
+import csv
+import math
+import sys
+
+ref_path, cand_path, limit = sys.argv[1], sys.argv[2], int(sys.argv[3])
+
+def load_states(path, limit):
+    states = {}
+    with open(path, newline='') as fh:
+        reader = csv.DictReader(fh)
+        for row in reader:
+            name = row["name"]
+            states[name] = (float(row["x"]), float(row["y"]), float(row["z"]))
+            if limit and len(states) >= limit:
+                break
+    return states
+
+reference = load_states(ref_path, limit)
+total = 0.0
+count = 0
+with open(cand_path, newline='') as fh:
+    reader = csv.DictReader(fh)
+    for row in reader:
+        name = row["name"]
+        if name not in reference:
+            continue
+        ref_pos = reference[name]
+        cand_pos = (float(row["x"]), float(row["y"]), float(row["z"]))
+        total += math.sqrt(
+            (cand_pos[0] - ref_pos[0]) ** 2 +
+            (cand_pos[1] - ref_pos[1]) ** 2 +
+            (cand_pos[2] - ref_pos[2]) ** 2
+        )
+        count += 1
+        if limit and count >= limit:
+            break
+
+print(f"{total:.9f}")
+PY
+}
+
+save_file_path=$(determine_save_file "$file")
+
 # Initialize data files with headers
 echo "bodies nodes threads total_time" > "$data_bodies_file"
 echo "nodes threads total_time" > "$data_threads_file"
 echo "threads nodes total_time" > "$data_nodes_file"
-echo "theta runtime energy_drift" > "$data_theta_file"
+echo "theta runtime distance_sum_diff energy_drift relative_energy_error" > "$data_theta_file"
 
 # Parameter Ranges
 body_counts=(1000 10000 50000 100000 300000 910000)
@@ -145,7 +228,7 @@ fi
 #   3. threads
 #   4. theta
 # Returns:
-#   simulation_time total_time dx dy dz
+#   simulation_time total_time initial_energy final_energy energy_drift
 run_simulation() {
     local bodies=$1
     local nodes=$2
@@ -186,12 +269,6 @@ run_simulation() {
     initial_energy=$(echo "$simulation_output" | grep "INITIAL_ENERGY" | awk '{print $2}')
     final_energy=$(echo "$simulation_output" | grep "FINAL_ENERGY" | awk '{print $2}')
     energy_drift=$(echo "$simulation_output" | grep "ENERGY_DRIFT" | awk '{print $2}')
-    summed_dist_line=$(echo "$simulation_output" | grep "SUMMED_DIST")
-
-    # Extract dx, dy, dz from SUMMED_DIST (kept for backward compatibility)
-    dx=$(echo "$summed_dist_line" | awk '{print $2}')
-    dy=$(echo "$summed_dist_line" | awk '{print $3}')
-    dz=$(echo "$summed_dist_line" | awk '{print $4}')
 
     # Handle cases where metrics aren't found
     simulation_time=${simulation_time:-na}
@@ -199,13 +276,10 @@ run_simulation() {
     initial_energy=${initial_energy:-na}
     final_energy=${final_energy:-na}
     energy_drift=${energy_drift:-na}
-    dx=${dx:-na}
-    dy=${dy:-na}
-    dz=${dz:-na}
 
     # Debug output if metrics are missing
     if [ "$simulation_time" = "na" ] || [ "$total_time" = "na" ] || [ "$energy_drift" = "na" ]; then
-        echo "Warning: Missing metrics for theta=$current_theta" >&2
+        echo "Warning: Missing metrics for bodies=$bodies nodes=$nodes threads=$threads theta=$current_theta" >&2
         echo "SIMULATION_TIME found: $simulation_time" >&2
         echo "TOTAL_TIME found: $total_time" >&2
         echo "ENERGY_DRIFT found: $energy_drift" >&2
@@ -215,7 +289,7 @@ run_simulation() {
         fi
     fi
 
-    echo "$simulation_time $total_time $initial_energy $final_energy $energy_drift $dx $dy $dz"
+    echo "$simulation_time $total_time $initial_energy $final_energy $energy_drift"
 }
 
 # =======================
@@ -278,6 +352,7 @@ echo "      This may cause timeouts or very long runtimes."
 
 # Try to run the reference simulation, but allow fallback to next theta if it fails
 reference_found=false
+reference_state_file="$final_states_dir/reference_theta.csv"
 for attempt_theta in "${sorted_theta_values[@]}"; do
     echo "Attempting reference run with theta: $attempt_theta"
     metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$attempt_theta")
@@ -286,14 +361,13 @@ for attempt_theta in "${sorted_theta_values[@]}"; do
     initial_energy_ref=$(echo "$metrics_ref" | awk '{print $3}')
     final_energy_ref=$(echo "$metrics_ref" | awk '{print $4}')
     energy_drift_ref=$(echo "$metrics_ref" | awk '{print $5}')
-    dx_ref=$(echo "$metrics_ref" | awk '{print $6}')
-    dy_ref=$(echo "$metrics_ref" | awk '{print $7}')
-    dz_ref=$(echo "$metrics_ref" | awk '{print $8}')
     
     # Validate reference metrics
-    if [ "$simulation_time_ref" != "na" ] && [ "$total_time_ref" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
+    if [ "$simulation_time_ref" != "na" ] && [ "$total_time_ref" != "na" ] && \
+       [ "$energy_drift_ref" != "na" ]; then
         reference_theta=$attempt_theta
         reference_found=true
+        copy_final_state "$reference_state_file"
         echo "Reference run successful with theta: $reference_theta"
         break
     else
@@ -319,8 +393,8 @@ fi
 
 echo "Reference run completed: Theta=$reference_theta, TOTAL_TIME=$total_time_ref, ENERGY_DRIFT=$energy_drift_ref"
 
-# Record reference metrics
-echo "$reference_theta $total_time_ref $energy_drift_ref" >> "$data_theta_file"
+# Record reference metrics with baseline errors
+echo "$reference_theta $total_time_ref 0.0 $energy_drift_ref 1.0" >> "$data_theta_file"
 
 # Run simulations for other thetas and compute distance_sum_diff
 # Skip the reference theta since we already ran it
@@ -337,18 +411,33 @@ for current_theta in "${sorted_theta_values[@]}"; do
     initial_energy=$(echo "$metrics" | awk '{print $3}')
     final_energy=$(echo "$metrics" | awk '{print $4}')
     energy_drift=$(echo "$metrics" | awk '{print $5}')
-    dx=$(echo "$metrics" | awk '{print $6}')
-    dy=$(echo "$metrics" | awk '{print $7}')
-    dz=$(echo "$metrics" | awk '{print $8}')
 
-    if [ "$simulation_time" = "na" ] || [ "$total_time" = "na" ] || [ "$energy_drift" = "na" ]; then
-        energy_drift="na"
+    # Compute relative error vs reference theta (slides requirement)
+    # Relative error = current_drift / reference_drift
+    if [ "$energy_drift" != "na" ] && [ "$energy_drift_ref" != "na" ] && (( $(echo "$energy_drift_ref > 0" | bc -l) )); then
+        relative_error=$(echo "scale=6; $energy_drift / $energy_drift_ref" | bc -l)
+    else
+        relative_error="na"
     fi
 
-    echo "Theta: $current_theta, TOTAL_TIME: $total_time, Energy Drift: $energy_drift"
+    if [ "$simulation_time" = "na" ] || [ "$total_time" = "na" ] || [ "$energy_drift" = "na" ]; then
+        relative_error="na"
+    fi
+
+    theta_label=$(sanitize_label "$current_theta")
+    state_copy="$final_states_dir/theta_${theta_label}.csv"
+    copy_final_state "$state_copy"
+
+    if [ -f "$reference_state_file" ] && [ -f "$state_copy" ]; then
+        distance_sum_diff=$(distance_sum_from_files "$reference_state_file" "$state_copy" "$distance_sample_limit")
+    else
+        distance_sum_diff="na"
+    fi
+
+    echo "Theta: $current_theta, TOTAL_TIME: $total_time, Energy Drift: $energy_drift, Relative Error: $relative_error, Distance Sum Diff: $distance_sum_diff"
 
     # Record the metrics
-    echo "$current_theta $total_time $energy_drift" >> "$data_theta_file"
+    echo "$current_theta $total_time $distance_sum_diff $energy_drift $relative_error" >> "$data_theta_file"
 done
 
 echo "Phase 4 completed."

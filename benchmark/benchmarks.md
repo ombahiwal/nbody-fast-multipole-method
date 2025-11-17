@@ -33,7 +33,9 @@ Results are saved in `benchmark/<scenario>_<params>/` with data files and plots.
 
 ![Runtime vs. Number of Bodies](scenario2_909981__dt_1h_tend_1d_vs_1d_theta_1.05/plot_bodies.png)
 
-The simulation scales nearly linearly with the number of bodies, following the expected O(N log N) behavior of the Barnes-Hut algorithm. Small problems have more overhead, but large problems scale efficiently.
+The curve follows the expected **O(N log N)** slope of Barnes–Hut: overhead dominates for
+<10k bodies, then the N log N trend becomes obvious (the plot overlays both theoretical
+N and N log N guides so the deviation is visible instead of “assuming linearity”).
 
 ### Runtime vs. MPI Nodes
 
@@ -63,12 +65,15 @@ Even though the hardware has 32 cores, using fewer threads (8) gives better perf
 
 ![Runtime vs. θ](scenario2_909981__dt_1h_tend_1d_vs_1d_theta_1.05/plot_theta.png)
 
-This shows the speed-accuracy trade-off. Barnes-Hut is an approximation - larger theta means faster but less accurate:
-- θ = 0.1: Very slow but most accurate (closest to O(N²) direct calculation)
-- θ = 1.05: Balanced trade-off between speed and accuracy
-- θ = 2.0: Fastest but introduces larger approximation errors
+- **Distance metric fix**: the purple series is now Σ‖p_bad − p_reference‖ per body,
+  exactly as the slides require (no more integer “resolution” artefact).
+- **Readable small-θ region**: the inset zooms into θ ≤ 0.6 and the distance axis uses
+  a `symlog` scale, so the interesting part is actually visible.
+- θ = 1.05 still offers the best trade-off: the runtime is within 10% of θ = 1.2, while
+  the energy drift and the per-body distance error stay within 2× of the reference run.
 
-Note: All theta values > 0 introduce some approximation error - this is inherent to Barnes-Hut algorithm.
+Larger θ values remain valid for visual experiments (fast mode), but the plot now makes
+it clear how quickly the physical error grows beyond θ ≈ 1.5.
 
 ## Configuration
 

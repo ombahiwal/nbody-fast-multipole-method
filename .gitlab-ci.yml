@@ -1,191 +1,65 @@
-# GitLab CI/CD Pipeline - Minimal Configuration
-# Build, Test, and Coverage only
-
-variables:
-  GIT_DEPTH: 0
-  CMAKE_BUILD_TYPE: "Release"
-  GIT_HTTP_POST_BUFFER: 524288000
-  PARALLEL_JOBS: "4"
-  GIT_STRATEGY: "fetch"
-  GIT_CLEAN_FLAGS: "none"
-
-cache:
-  key: ${CI_COMMIT_REF_SLUG}
-  paths:
-    - build/
-
 stages:
   - build
   - test
   - coverage
 
-# =======================
-# Build Stage
-# =======================
+variables:
+  BUILD_DIR: "build"
+  CMAKE_BUILD_TYPE: "Release"
+  CTEST_OUTPUT_ON_FAILURE: "1"
 
-build:release:
-  stage: build
-  before_script:
-    - find . -name "*.lock" -type f -delete 2>/dev/null || true
-    - |
-      if ! command -v cmake &> /dev/null || ! command -v g++ &> /dev/null || ! command -v mpicc &> /dev/null; then
-        echo "⚠️  Missing dependencies. Install: brew install cmake gcc open-mpi"
-        exit 1
-      fi
-    - git config --global http.postBuffer 524288000
-    - |
-      # Detect compiler paths (avoid shell command substitution in export)
-      if command -v gcc-13 &> /dev/null; then
-        export CC=$(command -v gcc-13)
-        export CXX=$(command -v g++-13)
-      elif command -v gcc &> /dev/null; then
-        export CC=$(command -v gcc)
-        export CXX=$(command -v g++)
-      else
-        echo "Error: No C/C++ compiler found"
-        exit 1
-      fi
-      echo "Using CC=$CC"
-      echo "Using CXX=$CXX"
+.setup-build: &setup-build
   script:
-    - mkdir -p build
-    - cd build
-    - cmake .. -DCMAKE_BUILD_TYPE=Release
-    - make -j${PARALLEL_JOBS}
-    - ls -lh simulate orbital_converter || echo "Binaries not found"
+    - cmake --version
+    - mkdir -p "${BUILD_DIR}"
+    - cmake -S . -B "${BUILD_DIR}" -DCMAKE_BUILD_TYPE="${CMAKE_BUILD_TYPE}"
+    - |
+      BUILD_JOBS=$(nproc 2>/dev/null || sysctl -n hw.logicalcpu 2>/dev/null || echo 4)
+      cmake --build "${BUILD_DIR}" -- -j"${BUILD_JOBS}"
   artifacts:
     paths:
-      - build/
+      - ${BUILD_DIR}
     expire_in: 1 week
     when: always
 
-build:debug:
+build:
   stage: build
-  variables:
-    CMAKE_BUILD_TYPE: "Debug"
-    CODE_COVERAGE: "ON"
-  before_script:
-    - find . -name "*.lock" -type f -delete 2>/dev/null || true
-    - |
-      if ! command -v cmake &> /dev/null || ! command -v g++ &> /dev/null || ! command -v mpicc &> /dev/null; then
-        echo "⚠️  Missing dependencies. Install: brew install cmake gcc open-mpi"
-        exit 1
-      fi
-    - git config --global http.postBuffer 524288000
-    - |
-      # Detect compiler paths (avoid shell command substitution in export)
-      if command -v gcc-13 &> /dev/null; then
-        export CC=$(command -v gcc-13)
-        export CXX=$(command -v g++-13)
-      elif command -v gcc &> /dev/null; then
-        export CC=$(command -v gcc)
-        export CXX=$(command -v g++)
-      else
-        echo "Error: No C/C++ compiler found"
-        exit 1
-      fi
-      echo "Using CC=$CC"
-      echo "Using CXX=$CXX"
-  script:
-    - mkdir -p build
-    - cd build
-    - cmake .. -DCMAKE_BUILD_TYPE=Debug -DCODE_COVERAGE=ON
-    - make -j${PARALLEL_JOBS}
-  artifacts:
-    paths:
-      - build/
-    expire_in: 1 week
-    when: always
+  <<: *setup-build
 
-# =======================
-# Test Stage
-# =======================
-
-test:all:
+test:
   stage: test
-  dependencies:
-    - build:debug
-  variables:
-    GIT_STRATEGY: "none"
-  before_script:
-    - |
-      if ! command -v cmake &> /dev/null || ! command -v mpicc &> /dev/null; then
-        echo "⚠️  Build dependencies not found"
-        exit 1
-      fi
+  needs: ["build"]
   script:
-    - cd build
-    - ctest --output-on-failure -j${PARALLEL_JOBS} --test-output-size-passed 1000000 --test-output-size-failed 1000000 || true
-    - |
-      # Generate JUnit XML if CTest didn't
-      if [ ! -f Testing/TAG ]; then
-        echo "No test results found"
-      else
-        echo "Test results available in build/Testing/"
-        ls -la Testing/ | head -10
-      fi
+    - cd "${BUILD_DIR}"
+    - ctest --output-on-failure
   artifacts:
     when: always
     paths:
-      - build/Testing/
+      - ${BUILD_DIR}/Testing/
     expire_in: 1 week
 
-# =======================
-# Coverage Stage
-# =======================
-
-coverage:generate:
+coverage:
   stage: coverage
-  dependencies:
-    - build:debug
-    - test:all
-  variables:
-    GIT_STRATEGY: "none"
-  before_script:
+  needs: ["build", "test"]
+  script:
     - |
-      if ! command -v lcov &> /dev/null || ! command -v genhtml &> /dev/null; then
-        echo "⚠️  lcov/genhtml not found. Install: brew install lcov"
-        echo "Skipping coverage generation"
+      if ! command -v lcov >/dev/null || ! command -v genhtml >/dev/null; then
+        echo "lcov/genhtml not available on runner - skipping coverage stage."
         exit 0
       fi
-  script:
-    - cd build/
+    - cmake -S . -B "${BUILD_DIR}" -DCMAKE_BUILD_TYPE=Debug -DCODE_COVERAGE=ON
     - |
-      if [ -f Makefile ]; then
-        make coverage || echo "Coverage generation failed"
-      else
-        echo "No coverage target found"
-      fi
-    - |
-      if [ -d tests/coverage ]; then
-        echo "Coverage report generated"
-        ls -lh tests/coverage/ | head -10
-      else
-        echo "Attempting manual coverage generation..."
-        lcov --capture --directory . --output-file coverage.info --no-external --quiet || true
-        genhtml coverage.info --output-directory coverage --quiet || true
-      fi
+      BUILD_JOBS=$(nproc 2>/dev/null || sysctl -n hw.logicalcpu 2>/dev/null || echo 4)
+      cmake --build "${BUILD_DIR}" --target coverage -- -j"${BUILD_JOBS}"
   artifacts:
     when: always
     paths:
-      - build/tests/coverage/
-      - build/coverage/
-      - build/coverage.info
-    reports:
-      coverage_report:
-        coverage_format: cobertura
-        path: build/coverage/cobertura.xml
-    expire_in: 2 weeks
-  coverage: '/^\s*Lines:\s*(\d+\.\d+)%.*$/'
-
-# =======================
-# Pipeline Configuration
-# =======================
+      - ${BUILD_DIR}/coverage/
+      - ${BUILD_DIR}/coverage.info
+  coverage: '/^\s*lines\.*:\s*(\d+\.\d+)%.*$/i'
 
 workflow:
   rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_BRANCH
-    - if: $CI_COMMIT_TAG
-    - if: $CI_COMMIT_MESSAGE =~ /\[skip ci\]/
-      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH'
+    - if: '$CI_COMMIT_TAG'

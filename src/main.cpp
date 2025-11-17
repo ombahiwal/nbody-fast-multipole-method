@@ -348,6 +348,36 @@ int main(int argc, char* argv[]) {
         LOG(0, "Initial energy - KE: " << initial_kinetic << ", PE: " << initial_potential << ", Total: " << initial_total);
     }
 
+    auto write_visualization_step = [&](double current_time) {
+        double kinetic_energy = 0.0;
+        double potential_energy = 0.0;
+        double total_energy = 0.0;
+        double virial_equilibrium = 0.0;
+
+        computeGlobalEnergiesParallel(masses, positions, local_velocities, G,
+                                      rank, size, displs, sendcounts, local_n,
+                                      kinetic_energy, potential_energy, total_energy, virial_equilibrium,
+                                      octree_root, theta, softening);
+
+        int body_id_offset = displs[rank];
+        writeVTPFile(rank, vs_counter,
+                     local_masses, local_positions, local_velocities,
+                     local_accelerations, local_names, local_orbit_classes,
+                     body_id_offset,
+                     kinetic_energy, potential_energy, total_energy, virial_equilibrium,
+                     vs_dir);
+
+        MPI_Barrier(MPI_COMM_WORLD);
+        if (rank == 0) {
+            updatePVDFile(pvdFilename, size, vs_counter, current_time, vs_dir);
+            LOG(0, "saved state for visualization step " << vs_counter);
+        }
+        vs_counter++;
+    };
+
+    // Visualize initial state before stepping
+    write_visualization_step(0.0);
+
     // main simulation loop
     while (t < t_end_val) {
         // perform leapfrog integration, update positions and half-step velocities
@@ -374,43 +404,46 @@ int main(int argc, char* argv[]) {
         }
 
         // check if it's time to save visualization data
-        if (t >= vs_counter * vs_val) {
-  
-            // compute global energies
-            double kinetic_energy = 0.0, potential_energy = 0.0, total_energy = 0.0, virial_equilibrium = 0.0;
-            computeGlobalEnergiesParallel(masses, positions, local_velocities, G,
-                                        rank, size, displs, sendcounts, local_n,
-                                        kinetic_energy, potential_energy, total_energy, virial_equilibrium,
-                                        octree_root, theta, softening);
-
-            int body_id_offset = displs[rank];
-            // write the current state to vtp file
-            writeVTPFile(rank, vs_counter,
-                         local_masses, local_positions, local_velocities,
-                         local_accelerations, local_names, local_orbit_classes,
-                         body_id_offset,
-                         kinetic_energy, potential_energy, total_energy, virial_equilibrium,
-                         vs_dir);
-
-            
-
-            MPI_Barrier(MPI_COMM_WORLD); 
-            // ensure all vtp files are written before updating pvd
-            
-            if (rank == 0) {
-                // update the pvd file with the new timestep data
-                updatePVDFile(pvdFilename, size, vs_counter, t, vs_dir);
-                LOG(0, "saved state for visualization step " << vs_counter);
-            }
-
-            vs_counter++;
+        const double eps = 1e-9;
+        if (t + eps >= vs_counter * vs_val) {
+            write_visualization_step(t);
         }
     }
 
     auto simulation_end = MPI_Wtime(); // end simulation timing
     LOG(0, "simulation completed.");
 
-    // Clean up octree and memory pool
+    // Gather final velocities from all processes for final state saving
+    MPI_Allgatherv(local_velocities.data(), local_n, MPI_VECTOR,
+                   velocities.data(), sendcounts.data(), displs.data(), MPI_VECTOR,
+                   MPI_COMM_WORLD);
+
+    // Compute summed position components (slides metric) using MPI reduction
+    double local_sum_x = 0.0, local_sum_y = 0.0, local_sum_z = 0.0;
+    #pragma omp parallel for reduction(+:local_sum_x, local_sum_y, local_sum_z)
+    for (int i = 0; i < local_n; ++i) {
+        local_sum_x += local_positions[i].x;
+        local_sum_y += local_positions[i].y;
+        local_sum_z += local_positions[i].z;
+    }
+
+    double summed_dist_x = 0.0, summed_dist_y = 0.0, summed_dist_z = 0.0;
+    MPI_Reduce(&local_sum_x, &summed_dist_x, 1, MPI_DOUBLE, MPI_SUM, 0, MPI_COMM_WORLD);
+    MPI_Reduce(&local_sum_y, &summed_dist_y, 1, MPI_DOUBLE, MPI_SUM, 0, MPI_COMM_WORLD);
+    MPI_Reduce(&local_sum_z, &summed_dist_z, 1, MPI_DOUBLE, MPI_SUM, 0, MPI_COMM_WORLD);
+
+    // CRITICAL: Compute final energy BEFORE destroying octree (to use O(N log N) Barnes-Hut)
+    // If we destroy octree first, energy calculation falls back to O(N²) which is infeasible for 10⁶ bodies
+    double final_kinetic = 0.0, final_potential = 0.0, final_total = 0.0, final_virial = 0.0;
+    computeGlobalEnergiesParallel(masses, positions, local_velocities, G,
+                                rank, size, displs, sendcounts, local_n,
+                                final_kinetic, final_potential, final_total, final_virial,
+                                octree_root, theta, softening);
+    
+    // Compute energy conservation error (relative energy drift)
+    double energy_drift = std::abs(final_total - initial_total) / std::abs(initial_total);
+
+    // Clean up octree and memory pool AFTER energy computation
     if (octree_root != nullptr) {
         if (octree_pool != nullptr) {
             octree_root->clear(octree_pool);
@@ -425,22 +458,8 @@ int main(int argc, char* argv[]) {
     delete octree_pool;
     octree_pool = nullptr;
 
-    // Gather final velocities from all processes for final state saving
-    MPI_Allgatherv(local_velocities.data(), local_n, MPI_VECTOR,
-                   velocities.data(), sendcounts.data(), displs.data(), MPI_VECTOR,
-                   MPI_COMM_WORLD);
-
-    // output timing information and summed up distances
+    // Output timing and energy metrics
     if (rank == 0) {
-        double dx = 0.0, dy = 0.0, dz = 0.0;
-        for (int i = 0; i < num_bodies; ++i) {
-            dx += positions[i].x;
-            dy += positions[i].y;
-            dz += positions[i].z;
-        }
-
-        // Reference CSV functionality removed - not needed for simulation
-
         // Save final state CSV with name, mass, positions, velocities
         // Extract scenario number (scenario1 or scenario2) from input filename
         // to ensure output is scenario1_save.csv or scenario2_save.csv per requirements
@@ -463,16 +482,6 @@ int main(int argc, char* argv[]) {
         std::string output_filename = (input_path.parent_path() / (scenario_name + "_save.csv")).string();
         saveFinalStateCSV(output_filename, masses, positions, velocities, names);
         LOG(0, "saved final state to " << output_filename);
-
-        // Compute final energy for conservation check
-        double final_kinetic = 0.0, final_potential = 0.0, final_total = 0.0, final_virial = 0.0;
-        computeGlobalEnergiesParallel(masses, positions, local_velocities, G,
-                                    rank, size, displs, sendcounts, local_n,
-                                    final_kinetic, final_potential, final_total, final_virial,
-                                    octree_root, theta, softening);
-        
-        // Compute energy conservation error (relative energy drift)
-        double energy_drift = std::abs(final_total - initial_total) / std::abs(initial_total);
         
         LOG(0, "Final energy - KE: " << final_kinetic << ", PE: " << final_potential << ", Total: " << final_total);
         LOG(0, "Energy drift: " << (energy_drift * 100.0) << "% (relative error)");
@@ -482,7 +491,7 @@ int main(int argc, char* argv[]) {
         std::cout << "INITIAL_ENERGY: " << initial_total << std::endl;
         std::cout << "FINAL_ENERGY: " << final_total << std::endl;
         std::cout << "ENERGY_DRIFT: " << energy_drift << std::endl;
-        std::cout << "SUMMED_DIST: " << dx << " " << dy << " " << dz << std::endl;
+        std::cout << "SUMMED_DIST: " << summed_dist_x << " " << summed_dist_y << " " << summed_dist_z << std::endl;
     }
 
 

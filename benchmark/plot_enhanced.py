@@ -10,6 +10,7 @@ import os
 import numpy as np
 import matplotlib.pyplot as plt
 from scipy import stats
+from mpl_toolkits.axes_grid1.inset_locator import inset_axes
 import json
 
 # Configuration
@@ -303,40 +304,58 @@ def plot_nodes_enhanced(data_file, output_file, fixed_threads, fixed_bodies, fix
     return True
 
 def plot_theta_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, fixed_threads):
-    """Enhanced plot: Runtime and Distance Sum Difference vs. θ with all improvements"""
+    """Enhanced plot: Runtime and Relative Error vs. θ with all improvements"""
     data = load_data_with_stats(data_file)
     if data is None:
         return False
     
     theta = data['data'][:, 0]
     runtime = data['data'][:, 1]
-    distance_diff = data['data'][:, 2]
-    
-    # Calculate relative error (estimate from distance_diff)
-    # Use first non-zero distance_diff as reference if available
-    ref_dist = distance_diff[distance_diff > 0]
-    if len(ref_dist) > 0:
-        ref_dist = ref_dist.min()
-        relative_error = (distance_diff / (ref_dist + 1e-10)) * 100
+
+    num_cols = data['data'].shape[1]
+    has_distance_diff = num_cols >= 5
+
+    if has_distance_diff:
+        distance_diff = data['data'][:, 2]
+        energy_drift = data['data'][:, 3]
+        relative_error = data['data'][:, 4]
     else:
-        relative_error = np.zeros_like(distance_diff)
+        distance_diff = None
+        energy_drift = data['data'][:, 2] if num_cols > 2 else np.zeros_like(theta)
+        relative_error = data['data'][:, 3] if num_cols > 3 else np.ones_like(theta)
     
     fig, ax1 = plt.subplots(figsize=(14, 8))
     
     # Plot runtime
     line1 = ax1.plot(theta, runtime, 'o-', linewidth=2.5, 
                      markersize=10, color='#1f77b4', label='Runtime', zorder=3, alpha=0.8)
+    if np.all(theta > 0):
+        ax1.set_xscale('log')
     ax1.set_xlabel('Theta (θ)', fontsize=14, fontweight='bold')
     ax1.set_ylabel('Runtime (s)', fontsize=14, fontweight='bold', color='#1f77b4')
     ax1.tick_params(axis='y', labelcolor='#1f77b4')
     ax1.grid(True, alpha=0.3, linestyle='--')
     
-    # Plot distance difference on secondary axis
+    # Plot relative error on secondary axis
     ax2 = ax1.twinx()
-    line2 = ax2.plot(theta, distance_diff, 's-', linewidth=2.5, 
-                     markersize=10, color='#d62728', label='Distance Sum Difference', zorder=3, alpha=0.8)
-    ax2.set_ylabel('Distance Sum Difference', fontsize=14, fontweight='bold', color='#d62728')
+    line2 = ax2.plot(theta, relative_error, 's-', linewidth=2.5, 
+                     markersize=10, color='#d62728', label='Relative Error (vs min θ)', zorder=3, alpha=0.8)
+    ax2.set_ylabel('Relative Error (normalized to reference θ)', fontsize=14, fontweight='bold', color='#d62728')
     ax2.tick_params(axis='y', labelcolor='#d62728')
+    ax2.axhline(1.0, color='green', linestyle='--', alpha=0.7, 
+               linewidth=2.5, label='Reference θ (Error = 1.0)', zorder=2)
+
+    line3 = []
+    if has_distance_diff and distance_diff is not None:
+        ax3 = ax1.twinx()
+        ax3.spines["right"].set_position(("axes", 1.08))
+        ax3.set_frame_on(True)
+        ax3.patch.set_visible(False)
+        line3 = ax3.plot(theta, distance_diff, '^--', linewidth=2.5,
+                         markersize=9, color='#9467bd', label='Distance Sum Diff', zorder=2, alpha=0.85)
+        ax3.set_ylabel('Distance Sum Difference', fontsize=14, fontweight='bold', color='#9467bd')
+        ax3.tick_params(axis='y', labelcolor='#9467bd')
+        ax3.set_yscale('symlog', linthresh=1e-6)
     
     # Find and annotate θ = 1.05
     if 1.05 in theta:
@@ -373,40 +392,57 @@ def plot_theta_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, fixed
             fast_start = max(1.5, min_theta)
             ax1.axvspan(fast_start, max_theta, alpha=0.15, color='orange', 
                        label='Fast Mode (θ > 1.5)', zorder=0)
+
+    if np.any(theta <= 0.6):
+        inset = inset_axes(ax1, width="40%", height="35%", loc="lower right")
+        mask = theta <= 0.6
+        inset.plot(theta[mask], runtime[mask], 'o-', linewidth=2.0,
+                   markersize=6, color='#1f77b4')
+        inset.set_title('θ ≤ 0.6', fontsize=9)
+        if np.all(theta[mask] > 0):
+            inset.set_xscale('log')
+        inset.grid(True, alpha=0.3, linestyle='--')
     
-    # Add accuracy threshold line (1% of max error)
-    if distance_diff.max() > 0:
-        threshold = distance_diff.max() * 0.01  # 1% threshold
-        ax2.axhline(threshold, color='red', linestyle='--', alpha=0.7, 
-                   linewidth=2.5, label='1% Error Threshold', zorder=2)
-    
-    ax1.set_title(f'Runtime and Distance Sum Difference vs. Theta (θ)\n'
+    ax1.set_title(f'Runtime and Relative Error vs. Theta (θ)\n'
                   f'(Bodies: {fixed_bodies}, Nodes: {fixed_nodes}, Threads: {fixed_threads})', 
                   fontsize=14, fontweight='bold')
     
     # Combine legends
-    lines = line1 + line2
-    labels = [l.get_label() for l in lines]
-    # Add region labels
+    lines = line1 + line2 + line3
     handles, labels_ax1 = ax1.get_legend_handles_labels()
     handles_ax2, labels_ax2 = ax2.get_legend_handles_labels()
-    all_handles = handles + handles_ax2
-    all_labels = labels_ax1 + labels_ax2
+    if has_distance_diff and distance_diff is not None:
+        handles_ax3, labels_ax3 = ax3.get_legend_handles_labels()
+        all_handles = handles + handles_ax2 + handles_ax3
+        all_labels = labels_ax1 + labels_ax2 + labels_ax3
+    else:
+        all_handles = handles + handles_ax2
+        all_labels = labels_ax1 + labels_ax2
     ax1.legend(all_handles, all_labels, fontsize=10, loc='upper left', framealpha=0.9)
     
     # Add quantitative metrics
     if len(theta) > 1:
         # Find optimal θ (balance between speed and accuracy)
         # Normalize both metrics to [0,1] and find minimum combined score
-        runtime_norm = (runtime - runtime.min()) / (runtime.max() - runtime.min() + 1e-10)
-        error_norm = (distance_diff - distance_diff.min()) / (distance_diff.max() - distance_diff.min() + 1e-10)
-        combined_score = runtime_norm + error_norm
+        runtime_norm = (runtime - np.nanmin(runtime)) / (np.nanmax(runtime) - np.nanmin(runtime) + 1e-10)
+        error_norm = (relative_error - np.nanmin(relative_error)) / (np.nanmax(relative_error) - np.nanmin(relative_error) + 1e-10)
+        if has_distance_diff and distance_diff is not None:
+            dist_norm = (distance_diff - np.nanmin(distance_diff)) / (np.nanmax(distance_diff) - np.nanmin(distance_diff) + 1e-10)
+            combined_score = runtime_norm + 0.5 * (error_norm + dist_norm)
+        else:
+            combined_score = runtime_norm + error_norm
         optimal_idx = np.argmin(combined_score)
         optimal_theta = theta[optimal_idx]
-        
-        ax1.text(0.98, 0.98, f'Optimal θ: {optimal_theta:.2f}\n'
-                            f'Max Error: {distance_diff.max():.6f}\n'
-                            f'Min Runtime: {runtime.min():.2f}s', 
+
+        text_lines = [f'Optimal θ: {optimal_theta:.2f}',
+                      f'Max Relative Error: {np.nanmax(relative_error):.3f}',
+                      f'Min Runtime: {np.nanmin(runtime):.2f}s']
+        if has_distance_diff and distance_diff is not None:
+            text_lines.append(f'Max Dist Diff: {np.nanmax(distance_diff):.3f}')
+        if energy_drift is not None and energy_drift.size:
+            text_lines.append(f'Max Energy Drift: {np.nanmax(energy_drift):.3e}')
+
+        ax1.text(0.98, 0.98, '\n'.join(text_lines), 
                 transform=ax1.transAxes, fontsize=11, fontweight='bold',
                 verticalalignment='top', horizontalalignment='right',
                 bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.8))

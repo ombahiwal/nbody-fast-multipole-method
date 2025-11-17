@@ -4,18 +4,17 @@ cmake_minimum_required(VERSION 3.16.3)
 # Enable testing
 enable_testing()
 
-# Always fetch and integrate Google Test
-include(FetchContent)
-FetchContent_Declare(
-  googletest
-  GIT_REPOSITORY https://github.com/google/googletest.git
-  GIT_TAG        main
-)
-# Set Google Test options to avoid unnecessary installations
-set(BUILD_GMOCK OFF CACHE BOOL "Build Google Mock" FORCE)
-set(INSTALL_GTEST OFF CACHE BOOL "Disable install for GoogleTest" FORCE)
+# Lightweight GoogleTest-compatible harness (offline friendly)
+add_library(gtest INTERFACE)
+target_include_directories(gtest INTERFACE
+    ${CMAKE_SOURCE_DIR}/third_party/gtestlite/include)
 
-FetchContent_MakeAvailable(googletest)
+add_library(gtest_main STATIC
+    ${CMAKE_SOURCE_DIR}/third_party/gtestlite/src/gtest_main.cpp)
+target_link_libraries(gtest_main PUBLIC gtest)
+target_compile_features(gtest_main PUBLIC cxx_std_17)
+
+add_compile_definitions(TEST_PROJECT_ROOT="${CMAKE_SOURCE_DIR}")
 
 # Include directories for the code under test
 include_directories(${CMAKE_SOURCE_DIR})
@@ -72,34 +71,43 @@ add_executable(test_octree_pool test_octree_pool.cpp ../src/octree_pool.cpp ../s
 target_link_libraries(test_octree_pool PRIVATE solar_system_lib gtest gtest_main)
 add_test(NAME test_octree_pool COMMAND test_octree_pool)
 
+add_executable(test_reference_positions test_reference_positions.cpp)
+target_link_libraries(test_reference_positions PRIVATE solar_system_lib gtest gtest_main)
+add_test(NAME test_reference_positions COMMAND test_reference_positions)
+
 
 
 include(CodeCoverage.cmake)
 # Append coverage compiler flags
 APPEND_COVERAGE_COMPILER_FLAGS()
 
-setup_target_for_coverage_lcov(
-    NAME coverage               
-    EXECUTABLE ctest --output-on-failure || true 
-    DEPENDENCIES                 
-        test_parse_time
-        test_io
-        test_integration
-        test_octree
-        test_barnes_hut
-        test_parallel_omp
-        test_parallel_mpi
-        test_kepler_conversion
-        test_csv_conversion
-        test_acc_sym
-        test_global_energies
-        test_octree_pool
-    LCOV_ARGS "--ignore-errors" "inconsistent" "--ignore-errors" "empty" "--ignore-errors" "unused"
-    GENHTML_ARGS "--ignore-errors" "inconsistent" "--ignore-errors" "corrupt" "--ignore-errors" "category"
-    EXCLUDE 
-      "${CMAKE_SOURCE_DIR}/build/*"  # Exclude build directory
-      "/usr/*"                        # Exclude system headers
-      "${CMAKE_SOURCE_DIR}/test/*"    
-      "${CMAKE_SOURCE_DIR}/include/*"  # exclude include directory
-    MINIMUM 80
-)
+if (LCOV_PATH AND GENHTML_PATH)
+    setup_target_for_coverage_lcov(
+        NAME coverage
+        EXECUTABLE ctest --output-on-failure
+        DEPENDENCIES
+            test_parse_time
+            test_io
+            test_integration
+            test_octree
+            test_barnes_hut
+            test_parallel_omp
+            test_parallel_mpi
+            test_kepler_conversion
+            test_csv_conversion
+            test_acc_sym
+            test_global_energies
+            test_octree_pool
+            test_reference_positions
+        LCOV_ARGS "--ignore-errors" "inconsistent" "--ignore-errors" "empty" "--ignore-errors" "unused"
+        GENHTML_ARGS "--ignore-errors" "inconsistent" "--ignore-errors" "corrupt" "--ignore-errors" "category"
+        EXCLUDE
+          "${CMAKE_SOURCE_DIR}/build/*"
+          "/usr/*"
+          "${CMAKE_SOURCE_DIR}/test/*"
+          "${CMAKE_SOURCE_DIR}/include/*"
+        MINIMUM 80
+    )
+else()
+    message(WARNING "lcov/genhtml not found - coverage target disabled.")
+endif()
