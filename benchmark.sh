@@ -103,7 +103,7 @@ plot_theta_file="$benchmark_dir/plot_theta.png"
 echo "bodies nodes threads total_time" > "$data_bodies_file"
 echo "nodes threads total_time" > "$data_threads_file"
 echo "threads nodes total_time" > "$data_nodes_file"
-echo "theta runtime distance_sum_diff" > "$data_theta_file"
+echo "theta runtime energy_drift" > "$data_theta_file"
 
 # Parameter Ranges
 body_counts=(1000 10000 50000 100000 300000 910000)
@@ -180,12 +180,15 @@ run_simulation() {
         echo "$simulation_output" | tail -20 >&2
     fi
 
-    # Extract SIMULATION_TIME, TOTAL_TIME, and SUMMED_DIST components
+    # Extract SIMULATION_TIME, TOTAL_TIME, and energy metrics
     simulation_time=$(echo "$simulation_output" | grep "SIMULATION_TIME" | awk '{print $2}')
     total_time=$(echo "$simulation_output" | grep "TOTAL_TIME" | awk '{print $2}')
+    initial_energy=$(echo "$simulation_output" | grep "INITIAL_ENERGY" | awk '{print $2}')
+    final_energy=$(echo "$simulation_output" | grep "FINAL_ENERGY" | awk '{print $2}')
+    energy_drift=$(echo "$simulation_output" | grep "ENERGY_DRIFT" | awk '{print $2}')
     summed_dist_line=$(echo "$simulation_output" | grep "SUMMED_DIST")
 
-    # Extract dx, dy, dz from SUMMED_DIST
+    # Extract dx, dy, dz from SUMMED_DIST (kept for backward compatibility)
     dx=$(echo "$summed_dist_line" | awk '{print $2}')
     dy=$(echo "$summed_dist_line" | awk '{print $3}')
     dz=$(echo "$summed_dist_line" | awk '{print $4}')
@@ -193,23 +196,26 @@ run_simulation() {
     # Handle cases where metrics aren't found
     simulation_time=${simulation_time:-na}
     total_time=${total_time:-na}
+    initial_energy=${initial_energy:-na}
+    final_energy=${final_energy:-na}
+    energy_drift=${energy_drift:-na}
     dx=${dx:-na}
     dy=${dy:-na}
     dz=${dz:-na}
 
     # Debug output if metrics are missing
-    if [ "$simulation_time" = "na" ] || [ "$total_time" = "na" ] || [ "$dx" = "na" ]; then
+    if [ "$simulation_time" = "na" ] || [ "$total_time" = "na" ] || [ "$energy_drift" = "na" ]; then
         echo "Warning: Missing metrics for theta=$current_theta" >&2
         echo "SIMULATION_TIME found: $simulation_time" >&2
         echo "TOTAL_TIME found: $total_time" >&2
-        echo "SUMMED_DIST found: $summed_dist_line" >&2
-        if [ -z "$summed_dist_line" ]; then
+        echo "ENERGY_DRIFT found: $energy_drift" >&2
+        if [ "$energy_drift" = "na" ]; then
             echo "Last 10 lines of simulation output:" >&2
             echo "$simulation_output" | tail -10 >&2
         fi
     fi
 
-    echo "$simulation_time $total_time $dx $dy $dz"
+    echo "$simulation_time $total_time $initial_energy $final_energy $energy_drift $dx $dy $dz"
 }
 
 # =======================
@@ -277,12 +283,15 @@ for attempt_theta in "${sorted_theta_values[@]}"; do
     metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$attempt_theta")
     simulation_time_ref=$(echo "$metrics_ref" | awk '{print $1}')
     total_time_ref=$(echo "$metrics_ref" | awk '{print $2}')
-    dx_ref=$(echo "$metrics_ref" | awk '{print $3}')
-    dy_ref=$(echo "$metrics_ref" | awk '{print $4}')
-    dz_ref=$(echo "$metrics_ref" | awk '{print $5}')
+    initial_energy_ref=$(echo "$metrics_ref" | awk '{print $3}')
+    final_energy_ref=$(echo "$metrics_ref" | awk '{print $4}')
+    energy_drift_ref=$(echo "$metrics_ref" | awk '{print $5}')
+    dx_ref=$(echo "$metrics_ref" | awk '{print $6}')
+    dy_ref=$(echo "$metrics_ref" | awk '{print $7}')
+    dz_ref=$(echo "$metrics_ref" | awk '{print $8}')
     
     # Validate reference metrics
-    if [ "$simulation_time_ref" != "na" ] && [ "$total_time_ref" != "na" ] && [ "$dx_ref" != "na" ] && [ "$dy_ref" != "na" ] && [ "$dz_ref" != "na" ]; then
+    if [ "$simulation_time_ref" != "na" ] && [ "$total_time_ref" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
         reference_theta=$attempt_theta
         reference_found=true
         echo "Reference run successful with theta: $reference_theta"
@@ -308,10 +317,10 @@ if [ "$reference_found" = false ]; then
     exit 1
 fi
 
-echo "Reference run completed: Theta=$reference_theta, TOTAL_TIME=$total_time_ref"
+echo "Reference run completed: Theta=$reference_theta, TOTAL_TIME=$total_time_ref, ENERGY_DRIFT=$energy_drift_ref"
 
-# Record reference metrics with distance_sum_diff=0
-echo "$reference_theta $total_time_ref 0" >> "$data_theta_file"
+# Record reference metrics
+echo "$reference_theta $total_time_ref $energy_drift_ref" >> "$data_theta_file"
 
 # Run simulations for other thetas and compute distance_sum_diff
 # Skip the reference theta since we already ran it
@@ -325,27 +334,21 @@ for current_theta in "${sorted_theta_values[@]}"; do
     metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$current_theta")
     simulation_time=$(echo "$metrics" | awk '{print $1}')
     total_time=$(echo "$metrics" | awk '{print $2}')
-    dx=$(echo "$metrics" | awk '{print $3}')
-    dy=$(echo "$metrics" | awk '{print $4}')
-    dz=$(echo "$metrics" | awk '{print $5}')
+    initial_energy=$(echo "$metrics" | awk '{print $3}')
+    final_energy=$(echo "$metrics" | awk '{print $4}')
+    energy_drift=$(echo "$metrics" | awk '{print $5}')
+    dx=$(echo "$metrics" | awk '{print $6}')
+    dy=$(echo "$metrics" | awk '{print $7}')
+    dz=$(echo "$metrics" | awk '{print $8}')
 
-    if [ "$simulation_time" != "na" ] && [ "$total_time" != "na" ] && [ "$dx" != "na" ] && [ "$dy" != "na" ] && [ "$dz" != "na" ]; then
-        # Replace the bc commands with awk for arithmetic operations
-        dx_diff=$(echo "$dx $dx_ref" | awk '{print $1 - $2}')
-        dy_diff=$(echo "$dy $dy_ref" | awk '{print $1 - $2}')
-        dz_diff=$(echo "$dz $dz_ref" | awk '{print $1 - $2}')
-
-        # Calculate the magnitude of the difference vector using awk (format directly to avoid locale issues)
-        distance_sum_diff=$(echo "$dx_diff $dy_diff $dz_diff" | awk '{printf "%.6f\n", sqrt(($1)^2 + ($2)^2 + ($3)^2)}')  # Format to 6 decimal places
-
-    else
-        distance_sum_diff="na"
+    if [ "$simulation_time" = "na" ] || [ "$total_time" = "na" ] || [ "$energy_drift" = "na" ]; then
+        energy_drift="na"
     fi
 
-    echo "Theta: $current_theta, TOTAL_TIME: $total_time, Distance Sum Diff: $distance_sum_diff"
+    echo "Theta: $current_theta, TOTAL_TIME: $total_time, Energy Drift: $energy_drift"
 
     # Record the metrics
-    echo "$current_theta $total_time $distance_sum_diff" >> "$data_theta_file"
+    echo "$current_theta $total_time $energy_drift" >> "$data_theta_file"
 done
 
 echo "Phase 4 completed."

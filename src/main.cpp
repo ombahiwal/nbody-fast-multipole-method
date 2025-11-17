@@ -310,6 +310,16 @@ int main(int argc, char* argv[]) {
     std::vector<Acceleration> local_accelerations(local_n);
     computeAccelerations(masses, positions, local_masses, local_positions, local_accelerations, G, theta, softening, octree_root, octree_pool);
 
+    // Track initial energy for conservation check
+    double initial_kinetic = 0.0, initial_potential = 0.0, initial_total = 0.0, initial_virial = 0.0;
+    computeGlobalEnergiesParallel(masses, positions, local_velocities, G,
+                                rank, size, displs, sendcounts, local_n,
+                                initial_kinetic, initial_potential, initial_total, initial_virial,
+                                octree_root, theta, softening);
+    if (rank == 0) {
+        LOG(0, "Initial energy - KE: " << initial_kinetic << ", PE: " << initial_potential << ", Total: " << initial_total);
+    }
+
     // main simulation loop
     while (t < t_end_val) {
         // perform leapfrog integration, update positions and half-step velocities
@@ -426,8 +436,24 @@ int main(int argc, char* argv[]) {
         saveFinalStateCSV(output_filename, masses, positions, velocities, names);
         LOG(0, "saved final state to " << output_filename);
 
+        // Compute final energy for conservation check
+        double final_kinetic = 0.0, final_potential = 0.0, final_total = 0.0, final_virial = 0.0;
+        computeGlobalEnergiesParallel(masses, positions, local_velocities, G,
+                                    rank, size, displs, sendcounts, local_n,
+                                    final_kinetic, final_potential, final_total, final_virial,
+                                    octree_root, theta, softening);
+        
+        // Compute energy conservation error (relative energy drift)
+        double energy_drift = std::abs(final_total - initial_total) / std::abs(initial_total);
+        
+        LOG(0, "Final energy - KE: " << final_kinetic << ", PE: " << final_potential << ", Total: " << final_total);
+        LOG(0, "Energy drift: " << (energy_drift * 100.0) << "% (relative error)");
+
         std::cout << "SIMULATION_TIME: " << (simulation_end - simulation_start) << std::endl;
         std::cout << "TOTAL_TIME: " << (MPI_Wtime() - total_start) << std::endl;
+        std::cout << "INITIAL_ENERGY: " << initial_total << std::endl;
+        std::cout << "FINAL_ENERGY: " << final_total << std::endl;
+        std::cout << "ENERGY_DRIFT: " << energy_drift << std::endl;
         std::cout << "SUMMED_DIST: " << dx << " " << dy << " " << dz << std::endl;
     }
 
