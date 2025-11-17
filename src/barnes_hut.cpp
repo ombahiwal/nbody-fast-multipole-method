@@ -63,17 +63,24 @@ void computeForceOnBody(double mass, const Position& position, Acceleration& acc
     double dx = node->comX - position.x;
     double dy = node->comY - position.y;
     double dz = node->comZ - position.z;
-    double distSqr = dx * dx + dy * dy + dz * dz + softening * softening;
-    double distance = sqrt(distSqr);
+    
+    // CRITICAL: Barnes-Hut theta criterion must use GEOMETRIC distance (without softening)
+    // Softening is ONLY for force calculation to prevent singularities
+    // Using softened distance in theta criterion breaks the algorithm's accuracy guarantee
+    double distSqr_geometric = dx * dx + dy * dy + dz * dz;
+    double distance_geometric = sqrt(distSqr_geometric);
 
     if (node->isLeaf) {
         if (node->bodyIndex >= 0) {
-            // Avoid self-interaction
-            if (distSqr < 1e-20) {
+            // Avoid self-interaction (check geometric distance)
+            if (distSqr_geometric < 1e-20) {
                 return;
             }
 
-            double invDist = 1.0 / distance;
+            // Force calculation uses SOFTENED distance
+            double distSqr_softened = distSqr_geometric + softening * softening;
+            double distance_softened = sqrt(distSqr_softened);
+            double invDist = 1.0 / distance_softened;
             double invDist3 = invDist * invDist * invDist;
             double force = G * node->mass * invDist3;
 
@@ -82,9 +89,14 @@ void computeForceOnBody(double mass, const Position& position, Acceleration& acc
             acceleration.az += force * dz;
         }
     } else {
-        // Use Barnes-Hut approximation
-        if ((node->size / distance) < theta) {
-            double invDist = 1.0 / distance;
+        // Barnes-Hut criterion: use GEOMETRIC distance (not softened)
+        // From slides: "Use pseudo-bodies if: edge_length / d < θ"
+        // where d is the TRUE geometric distance
+        if ((node->size / distance_geometric) < theta) {
+            // Use approximation - force calculation uses SOFTENED distance
+            double distSqr_softened = distSqr_geometric + softening * softening;
+            double distance_softened = sqrt(distSqr_softened);
+            double invDist = 1.0 / distance_softened;
             double invDist3 = invDist * invDist * invDist;
             double force = G * node->mass * invDist3;
 
@@ -92,6 +104,7 @@ void computeForceOnBody(double mass, const Position& position, Acceleration& acc
             acceleration.ay += force * dy;
             acceleration.az += force * dz;
         } else {
+            // Traverse children - node too close for approximation
             for (int i = 0; i < 8; ++i) {
                 computeForceOnBody(mass, position, acceleration, node->children[i], G, theta, softening);
             }
@@ -295,25 +308,31 @@ double computePotentialEnergyOnBody(double mass, const Position& position,
     double dx = node->comX - position.x;
     double dy = node->comY - position.y;
     double dz = node->comZ - position.z;
-    double distSqr = dx * dx + dy * dy + dz * dz + softening * softening;
     
-    if (distSqr < 1e-20) {
+    // CRITICAL: Barnes-Hut theta criterion must use GEOMETRIC distance (without softening)
+    double distSqr_geometric = dx * dx + dy * dy + dz * dz;
+    
+    if (distSqr_geometric < 1e-20) {
         return 0.0;  // Avoid self-interaction
     }
     
-    double distance = std::sqrt(distSqr);
+    double distance_geometric = std::sqrt(distSqr_geometric);
 
     if (node->isLeaf) {
         if (node->bodyIndex >= 0) {
-            // Direct interaction with single body
-            return -G * mass * node->mass / distance;
+            // Direct interaction with single body - use SOFTENED distance for potential
+            double distSqr_softened = distSqr_geometric + softening * softening;
+            double distance_softened = std::sqrt(distSqr_softened);
+            return -G * mass * node->mass / distance_softened;
         }
         return 0.0;
     } else {
-        // Use multipole approximation if node is far enough
-        if ((node->size / distance) < theta) {
-            // Use center of mass approximation
-            return -G * mass * node->mass / distance;
+        // Barnes-Hut criterion: use GEOMETRIC distance (not softened)
+        if ((node->size / distance_geometric) < theta) {
+            // Use center of mass approximation - use SOFTENED distance for potential
+            double distSqr_softened = distSqr_geometric + softening * softening;
+            double distance_softened = std::sqrt(distSqr_softened);
+            return -G * mass * node->mass / distance_softened;
         } else {
             // Traverse children
             double potential = 0.0;
