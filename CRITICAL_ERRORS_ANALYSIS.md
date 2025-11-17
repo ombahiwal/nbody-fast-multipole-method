@@ -9,7 +9,7 @@
 
 ## Root Cause Analysis
 
-I found **TWO CATASTROPHIC ALGORITHMIC ERRORS** in the submission that completely invalidate the Barnes-Hut algorithm:
+I found **THREE CATASTROPHIC ALGORITHMIC ERRORS** in the submission that completely invalidate the Barnes-Hut algorithm:
 
 ---
 
@@ -98,6 +98,57 @@ The submission has comments like:
 
 The professors specifically call this out:
 > "You even started with a pretty good solution from your former teammate and somehow manage to make it worse."
+
+---
+
+## ❌ CRITICAL ERROR #3: Missing Barycentric Velocity Correction
+
+### The Bug (in commit 2657f8d - Phase 1 submission):
+
+The barycentric velocity correction was **completely missing** from the simulation!
+
+### Why This is Required:
+
+1. **From the slides (page 17), Algorithm step 1:**
+   > "adjust initial velocities: ⃗ui = (Σj mj·⃗vj) / (Σj mj); ⃗vi = ⃗vi - ⃗ui"
+
+2. **Physical requirement:**
+   - Solar system data has arbitrary reference frame
+   - Center of mass may not be at rest
+   - Net momentum should be zero for isolated system
+   - Without correction: momentum conservation violated
+
+3. **Impact on energy conservation:**
+   - System with net momentum has "drift" velocity
+   - Causes systematic energy error over time
+   - Violates fundamental conservation laws
+
+### The Fix (APPLIED):
+
+```cpp
+// Step 1: Compute center of mass velocity
+double total_mass = 0.0;
+double vx_cm = 0.0, vy_cm = 0.0, vz_cm = 0.0;
+
+for (int i = 0; i < num_bodies; i++) {
+    total_mass += masses[i];
+    vx_cm += masses[i] * velocities[i].vx;
+    vy_cm += masses[i] * velocities[i].vy;
+    vz_cm += masses[i] * velocities[i].vz;
+}
+vx_cm /= total_mass;  // ⃗u = (Σ mj·⃗vj) / (Σ mj)
+vy_cm /= total_mass;
+vz_cm /= total_mass;
+
+// Step 2: Subtract from all bodies
+for (int i = 0; i < num_bodies; i++) {
+    velocities[i].vx -= vx_cm;  // ⃗vi = ⃗vi - ⃗u
+    velocities[i].vy -= vy_cm;
+    velocities[i].vz -= vz_cm;
+}
+```
+
+**Result:** Center of mass velocity removed, momentum conservation ensured.
 
 ---
 
