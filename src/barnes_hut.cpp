@@ -277,7 +277,8 @@ void computeGlobalEnergiesParallel(const std::vector<double>& masses,
                 double dx = positions[j].x - positions[i].x;
                 double dy = positions[j].y - positions[i].y;
                 double dz = positions[j].z - positions[i].z;
-                double dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+                double distSqr = dx*dx + dy*dy + dz*dz + softening*softening;
+                double dist = std::sqrt(distSqr);
                 if (dist > 0.0) {
                     local_potential += -G * masses[i] * masses[j] / dist;
                 }

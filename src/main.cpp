@@ -210,6 +210,37 @@ int main(int argc, char* argv[]) {
     // broadcast masses and positions to all processes
     MPI_Bcast(masses.data(), num_bodies, MPI_DOUBLE, 0, MPI_COMM_WORLD);
     MPI_Bcast(positions.data(), num_bodies, MPI_VECTOR, 0, MPI_COMM_WORLD);
+    
+    // Step 1 from slides (page 17): Barycentric velocity correction
+    // Adjust initial velocities: ⃗ui = (Σj mj·⃗vj) / (Σj mj); ⃗vi = ⃗vi - ⃗ui
+    // This ensures center of mass is at rest, required for energy/momentum conservation
+    if (rank == 0) {
+        double total_mass = 0.0;
+        double vx_cm = 0.0, vy_cm = 0.0, vz_cm = 0.0;
+        
+        // Compute center of mass velocity
+        for (int i = 0; i < num_bodies; i++) {
+            total_mass += masses[i];
+            vx_cm += masses[i] * velocities[i].vx;
+            vy_cm += masses[i] * velocities[i].vy;
+            vz_cm += masses[i] * velocities[i].vz;
+        }
+        vx_cm /= total_mass;
+        vy_cm /= total_mass;
+        vz_cm /= total_mass;
+        
+        // Subtract center of mass velocity from all bodies
+        for (int i = 0; i < num_bodies; i++) {
+            velocities[i].vx -= vx_cm;
+            velocities[i].vy -= vy_cm;
+            velocities[i].vz -= vz_cm;
+        }
+        
+        LOG(0, "Barycentric correction applied: v_cm = (" << vx_cm << ", " << vy_cm << ", " << vz_cm << ")");
+    }
+    
+    // Broadcast corrected velocities to all processes
+    MPI_Bcast(velocities.data(), num_bodies, MPI_VECTOR, 0, MPI_COMM_WORLD);
 
     // determine the number of bodies per process
     int bodies_per_proc = num_bodies / size; // base number of bodies per process
