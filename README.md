@@ -1,4 +1,4 @@
-# Phase 1 Parallel N-body Simulation
+# Parallel N-body Simulation - Barnes-Hut Algorithm
 
 ## Building the Project
 
@@ -15,14 +15,33 @@ This builds the executable (`simulate`) and orbital converter (`orbital_converte
 
 ---
 
-## Approach
+## Algorithm Overview
 
-The simulation uses a hybrid MPI + OpenMP parallelization strategy:
+This is a gravitational N-body simulation using the **Barnes-Hut algorithm** for efficient O(N log N) force calculations.
 
-- **MPI Distribution**: Bodies are distributed across MPI ranks using `MPI_Scatterv`. Each rank maintains a complete copy of the octree for force calculations. Global positions are gathered every timestep using `MPI_Allgatherv`.
-- **OpenMP Parallelization**: Acceleration calculations, position/velocity updates, and octree operations are parallelized within each MPI rank using OpenMP threads.
-- **Simulation Loop**: Each timestep performs leapfrog integration (position update, velocity half-step, acceleration calculation, velocity half-step) with global position synchronization.
-- **Barnes-Hut Algorithm**: O(N log N) force calculation using spatial octree decomposition. The octree is rebuilt each timestep to ensure correct spatial partitioning.
+### Key Components
+
+**Barnes-Hut Approximation:**
+- Spatial octree decomposition groups distant bodies
+- Theta parameter (θ) controls accuracy vs. speed tradeoff
+- **Critical:** Theta criterion uses geometric distance (NOT softened distance)
+- Smaller θ → more accurate but slower; larger θ → faster but less accurate
+- Octree is rebuilt from scratch every timestep (required for correctness)
+
+**Leapfrog Integration:**
+- Symplectic 2nd-order time integrator (Velocity Verlet method)
+- Conserves energy over long timescales
+- Two half-step velocity updates per timestep
+
+**Parallelization Strategy:**
+- **MPI**: Bodies distributed across nodes, global position synchronization via `MPI_Allgatherv`
+- **OpenMP**: Force calculations, integration, and octree operations parallelized per node
+- Each rank maintains complete octree copy for independent force calculations
+
+**Physical Accuracy:**
+- Gravitational constant: G = 6.67430×10⁻¹¹ m³/(kg·s²), scaled to AU³/(kg·day²)
+- Softening parameter: ε = 1×10⁻¹¹ AU (prevents singularities in force calculation only)
+- Energy conservation error metric validates simulation accuracy
 
 ---
 

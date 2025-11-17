@@ -35,14 +35,11 @@ int main(int argc, char* argv[]) {
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
 
-    // Optimization: OpenMP Affinity and Thread Binding
-    // Thread affinity is set via environment variables (OMP_PROC_BIND, OMP_PLACES)
-    // For best performance, set these before running:
+    // OpenMP Thread Configuration
+    // Thread affinity can be set via environment variables for better cache performance:
     //   export OMP_PROC_BIND=close
     //   export OMP_PLACES=cores
-    // This binds threads to cores to reduce thread migration and improve cache performance
     #ifdef _OPENMP
-    // Ensure thread count is set (can be overridden by OMP_NUM_THREADS)
     if (getenv("OMP_NUM_THREADS") == nullptr) {
         omp_set_num_threads(omp_get_max_threads());
     }

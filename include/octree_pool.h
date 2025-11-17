@@ -5,10 +5,10 @@
 #include <memory>
 
 /**
- * @brief Phase 3.2: Memory pool for OctreeNode objects to reduce allocation overhead.
+ * @brief Memory pool for OctreeNode objects to reduce allocation overhead.
  * 
- * This pool reuses allocated nodes instead of frequent new/delete operations,
- * which can reduce memory fragmentation and improve performance by 5-10%.
+ * Reuses allocated nodes instead of frequent new/delete operations,
+ * reducing memory fragmentation and improving octree construction performance.
  */
 class OctreeNodePool {
 public:
