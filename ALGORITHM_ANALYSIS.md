@@ -55,11 +55,11 @@ if ((node->size / distance) < theta) {
 
 ---
 
-#### 3. **Error Metric: "Distance Sum Difference"** ❌ INVALID
-**Status:** Metric is MEANINGLESS for Barnes-Hut accuracy  
+#### 3. **Error Metric: "Distance Sum Difference"** ❌ INVALID → ✅ **NOW FIXED**
+**Status:** **Replaced with proper energy conservation metric**  
 **Location:** `benchmark.sh`, `src/main.cpp`
 
-**Current "Error" Calculation:**
+**OLD Implementation (INVALID - Now Removed):**
 ```bash
 # In benchmark.sh:
 # 1. Run simulation with theta_ref (smallest theta, e.g., 0.1)
@@ -72,23 +72,54 @@ dx_test, dy_test, dz_test = sum of all final positions
 distance_sum_diff = sqrt((dx_test - dx_ref)^2 + (dy_test - dy_ref)^2 + (dz_test - dz_ref)^2)
 ```
 
-**Why This Is WRONG:**
+**Why This Was WRONG:**
 1. **Not a force error** - Doesn't measure accuracy of force calculations
 2. **Not an energy error** - Doesn't measure energy conservation
 3. **Arbitrary metric** - Sum of positions has no physical meaning
 4. **Chaotic dynamics** - Small force differences → large position differences over time
 5. **False conclusions** - Large distance_sum_diff doesn't mean algorithm is broken
 
-**What This Actually Measures:**
-- Just shows that final positions differ between runs (expected!)
-- Does NOT indicate which theta is "better" or "more correct"
-- Both simulations could be equally valid but explore different trajectories
+**NEW Implementation (CORRECT - Now Active):**
+```cpp
+// In main.cpp:
+// 1. Track initial energy before simulation
+initial_energy = kinetic_energy_0 + potential_energy_0
+
+// 2. Track final energy after simulation
+final_energy = kinetic_energy_final + potential_energy_final
+
+// 3. Compute relative energy drift (physical conservation law)
+energy_drift = |final_energy - initial_energy| / |initial_energy|
+
+// Output for benchmarks:
+// INITIAL_ENERGY: -6.60527e+22
+// FINAL_ENERGY: -6.60303e+22
+// ENERGY_DRIFT: 0.000339591  (0.034% drift)
+```
+
+**In benchmark.sh:**
+```bash
+# Now captures and records energy_drift instead of distance_sum_diff
+echo "theta runtime energy_drift" > data_theta.dat
+```
+
+**What This NOW Measures:**
+- ✅ Physical conservation law (energy should be conserved)
+- ✅ Numerical stability of integrator
+- ✅ Quality of Barnes-Hut approximation
+- ✅ Valid comparison between theta parameters
+- ✅ Smaller energy_drift = better accuracy
+
+**Interpretation:**
+- energy_drift < 0.01% → Excellent conservation
+- energy_drift < 0.1% → Good/acceptable
+- energy_drift > 1.0% → Poor (check timestep/theta)
 
 ---
 
-### 🔴 WHAT PROPER ERROR METRICS SHOULD BE:
+### 🔴 PROPER ERROR METRICS (Option 1 NOW IMPLEMENTED)
 
-#### **Option 1: Energy Conservation (Best for N-body)**
+#### **Option 1: Energy Conservation ✅ IMPLEMENTED**
 ```cpp
 // Measure relative energy drift over time
 E_initial = KE_0 + PE_0
@@ -106,7 +137,7 @@ energy_error = |E_final - E_initial| / |E_initial|
 - Measures numerical stability
 - Easy to compute
 
-**Current Status:** Energy IS computed (`computeGlobalEnergiesParallel`) but NOT tracked over time!
+**Current Status:** ✅ **IMPLEMENTED** - Energy tracked and output in main.cpp, recorded in benchmark.sh
 
 ---
 
