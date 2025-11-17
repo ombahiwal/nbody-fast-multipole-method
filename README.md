@@ -19,10 +19,10 @@ This builds the executable (`simulate`) and orbital converter (`orbital_converte
 
 The simulation uses a hybrid MPI + OpenMP parallelization strategy:
 
-- **MPI Distribution**: Bodies are distributed across MPI ranks using `MPI_Scatterv`. Each rank maintains a complete copy of the octree for force calculations. Global positions are gathered every timestep using `MPI_Iallgatherv` (non-blocking) with communication overlapped with computation.
-- **OpenMP Parallelization**: Acceleration calculations, position/velocity updates, and octree operations are parallelized within each MPI rank using 8 threads per node (found to be optimal configuration). Thread affinity is configured for optimal cache performance.
-- **Simulation Loop**: Each timestep performs leapfrog integration (position update, velocity half-step, acceleration calculation, velocity half-step) with global position synchronization via non-blocking `MPI_Iallgatherv` overlapped with acceleration reset.
-- **Barnes-Hut Algorithm**: O(N log N) force calculation using spatial octree decomposition with incremental updates (O(N) center-of-mass updates instead of full rebuilds).
+- **MPI Distribution**: Bodies are distributed across MPI ranks using `MPI_Scatterv`. Each rank maintains a complete copy of the octree for force calculations. Global positions are gathered every timestep using `MPI_Allgatherv`.
+- **OpenMP Parallelization**: Acceleration calculations, position/velocity updates, and octree operations are parallelized within each MPI rank using OpenMP threads.
+- **Simulation Loop**: Each timestep performs leapfrog integration (position update, velocity half-step, acceleration calculation, velocity half-step) with global position synchronization.
+- **Barnes-Hut Algorithm**: O(N log N) force calculation using spatial octree decomposition. The octree is rebuilt each timestep to ensure correct spatial partitioning.
 
 ---
 
@@ -45,7 +45,7 @@ cd build
 srun --exclusive -N 4 ./simulate --file ../data/scenario1.csv --dt 1h --t_end 12y --vs 2d --vs_dir sim_s1 --theta 1.05
 ```
 
-**Performance**: ~25 minutes (1,488 seconds) for 12 years of simulation on last run.
+**Performance**: Runtime depends on configuration and number of bodies. See benchmark documentation for details.
 
 **Output**: 
 - Final state: `data/scenario1_save.csv`
@@ -68,7 +68,7 @@ cd build
 srun --exclusive -N 4 ./simulate --file ../data/scenario2_909981.csv --dt 1h --t_end 1y --vs 7d --vs_dir sim_s2 --theta 1.05
 ```
 
-**Performance**: ~30min (1799.35s) for 1 year of simulation with 909,981 bodies on the latest run.
+**Performance**: Runtime depends on configuration and number of bodies. See benchmark documentation for details.
 
 **Output**:
 - Final state: `data/scenario2_save.csv`
@@ -79,31 +79,11 @@ srun --exclusive -N 4 ./simulate --file ../data/scenario2_909981.csv --dt 1h --t
 
 ### Key Performance Insights
 
-- **Optimal Configuration**: 4 MPI nodes × 8 OpenMP threads per node (32 total threads)
-- **Thread Count**: 8 threads per node optimal (memory bandwidth limits scaling beyond 8)
-- **Node Scaling**: 88% efficiency (1→2 nodes), 89% efficiency (2→3 nodes)
-- **θ Parameter**: θ = 1.05 provides best balance between speed and accuracy
-- **Scaling**: Near-linear scaling with number of bodies (O(N log N) complexity)
+- **Optimal Configuration**: 4 MPI nodes with OpenMP threads per node
+- **θ Parameter**: Trade-off between speed and accuracy - smaller values more accurate but slower
+- **Scaling**: Performance scales with number of bodies following O(N log N) complexity
 
-### Profiling / Optimizations over code from previous semester
-
-I profiled the code to identify bottlenecks and made several optimizations:
-
-**Major Bottlenecks Found:**
-1. **Octree rebuild overhead**: The octree was being rebuilt every timestep (O(N log N) cost), which was a major bottleneck.
-2. **MPI communication blocking**: Blocking MPI calls were waiting idly while communication happened.
-3. **Memory allocation overhead**: Frequent allocation/deallocation of octree nodes caused performance issues.
-4. **Redundant computations**: Accelerations were being reset twice per timestep.
-
-**Optimizations :**
-1. **Incremental octree updates**: Instead of rebuilding the octree every timestep, it nwo updates center-of-mass values incrementally (which is O(N) instead of O(N log N)). This provides significant speedup for large simulations.
-2. **MPI communication overlap**: Switched to non-blocking `MPI_Iallgatherv` and overlap communication with local computation (accelerations reset) to hide communication latency.
-3. **Memory pool for octree nodes**: Implemented a memory pool to reuse octree nodes, reducing allocation overhead.
-4. **Removed redundant work**: Eliminated duplicate acceleration resets and optimized OpenMP scheduling for better load balancing.
-
-These optimizations resulted in substantial performance improvements, especially for simulation with 300k+ bodies.
-
-### Code coverage
+### Benchmarking
 
 The [LCOV code coverage report](/coverage.info.pdf) is saved as a pdf  
 

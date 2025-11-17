@@ -10,7 +10,6 @@
 #include <algorithm>
 
 // Computes accelerations for local bodies using the Barnes-Hut algorithm.
-// Phase 2.1: Incremental octree update - reuse octree across timesteps
 void computeAccelerations(const std::vector<double>& masses,
                           const std::vector<Position>& positions,
                           const std::vector<double>& local_masses,
@@ -19,30 +18,27 @@ void computeAccelerations(const std::vector<double>& masses,
                           double G, double theta, double softening,
                           OctreeNode*& octree_root,
                           OctreeNodePool* pool) {
-    // Phase 2.1: Incremental update - rebuild only if needed, otherwise update positions
-    if (octree_root == nullptr) {
-        // First call: build octree from scratch
-        buildOctree(masses, positions, octree_root, pool);
-    } else {
-        // Subsequent calls: update center of mass with new positions (incremental update)
-        // This avoids O(N log N) rebuild every timestep
-        // Use optimized version: O(N) parallel leaf update + bottom-up aggregation
-        octree_root->updateCenterOfMassOptimized(masses, positions);
+    // Build octree from scratch every timestep (correct Barnes-Hut algorithm)
+    if (octree_root != nullptr) {
+        if (pool != nullptr) {
+            octree_root->clear(pool);
+            pool->deallocate(octree_root);
+        } else {
+            octree_root->clear();
+            delete octree_root;
+        }
+        octree_root = nullptr;
     }
+    buildOctree(masses, positions, octree_root, pool);
     
     size_t n = local_positions.size();
-    // Phase 2.3: Optimize OpenMP scheduling - use static for uniform work distribution
-    // Phase 3.1: Note: SIMD cannot be applied here due to recursive computeForceOnBody calls
-    // Optimization: Remove redundant acceleration reset - accelerations are reset in main loop before calling this function
     #pragma omp parallel for schedule(static)
     for (size_t i = 0; i < n; ++i) {
-        // Note: Accelerations are already reset in main loop before calling computeAccelerations
-        // No need to reset here again - this eliminates redundant work
+        local_accelerations[i].ax = 0.0;
+        local_accelerations[i].ay = 0.0;
+        local_accelerations[i].az = 0.0;
         computeForceOnBody(local_masses[i], local_positions[i], local_accelerations[i], octree_root, G, theta, softening);
     }
-    
-    // Phase 2.1: Don't delete root - keep it for next timestep
-    // Root will be cleaned up when simulation ends (caller's responsibility)
 }
 
 
@@ -67,39 +63,30 @@ void computeForceOnBody(double mass, const Position& position, Acceleration& acc
     double dx = node->comX - position.x;
     double dy = node->comY - position.y;
     double dz = node->comZ - position.z;
-    
-    // Precompute softening squared (constant per function call)
-    const double softeningSqr = softening * softening;
-    double distSqr = dx * dx + dy * dy + dz * dz + softeningSqr;
-    
-    // Phase 1.3: Optimize sqrt usage - compute invDist directly
-    double invDist = 1.0 / std::sqrt(distSqr);
-    double invDist3 = invDist * invDist * invDist;
-    
-    // Precompute G * node->mass (constant for this node)
-    const double G_mass = G * node->mass;
+    double distSqr = dx * dx + dy * dy + dz * dz + softening * softening;
+    double distance = sqrt(distSqr);
 
     if (node->isLeaf) {
-        if (node->bodyIndex >= 0) {  // bodyIndex >= 0 already excludes -1, so redundant check removed
-            // Phase 1.4: Improved self-interaction check
-            // Check if distSqr is very small (avoiding exact floating point comparison)
+        if (node->bodyIndex >= 0) {
+            // Avoid self-interaction
             if (distSqr < 1e-20) {
                 return;
             }
 
-            // Precompute force magnitude
-            double force = G_mass * invDist3;
+            double invDist = 1.0 / distance;
+            double invDist3 = invDist * invDist * invDist;
+            double force = G * node->mass * invDist3;
 
             acceleration.ax += force * dx;
             acceleration.ay += force * dy;
             acceleration.az += force * dz;
         }
     } else {
-        // Optimization: Use invDist directly instead of recomputing distance
-        // theta check: node->size / distance < theta  =>  node->size * invDist < theta
-        if ((node->size * invDist) < theta) {
-            // Precompute force magnitude
-            double force = G_mass * invDist3;
+        // Use Barnes-Hut approximation
+        if ((node->size / distance) < theta) {
+            double invDist = 1.0 / distance;
+            double invDist3 = invDist * invDist * invDist;
+            double force = G * node->mass * invDist3;
 
             acceleration.ax += force * dx;
             acceleration.ay += force * dy;
@@ -311,34 +298,25 @@ double computePotentialEnergyOnBody(double mass, const Position& position,
     double dx = node->comX - position.x;
     double dy = node->comY - position.y;
     double dz = node->comZ - position.z;
-    
-    // Precompute softening squared (constant per function call)
-    const double softeningSqr = softening * softening;
-    double distSqr = dx * dx + dy * dy + dz * dz + softeningSqr;
+    double distSqr = dx * dx + dy * dy + dz * dz + softening * softening;
     
     if (distSqr < 1e-20) {
         return 0.0;  // Avoid self-interaction
     }
     
-    double dist = std::sqrt(distSqr);
-    double invDist = 1.0 / dist;
-    
-    // Precompute G * mass * node->mass (constant for this node and body)
-    const double G_mass_nodeMass = -G * mass * node->mass;
+    double distance = std::sqrt(distSqr);
 
     if (node->isLeaf) {
-        if (node->bodyIndex >= 0) {  // bodyIndex >= 0 already excludes -1
+        if (node->bodyIndex >= 0) {
             // Direct interaction with single body
-            return G_mass_nodeMass * invDist;
+            return -G * mass * node->mass / distance;
         }
         return 0.0;
     } else {
         // Use multipole approximation if node is far enough
-        // Optimization: Use invDist directly instead of distance
-        // theta check: node->size / distance < theta  =>  node->size * invDist < theta
-        if ((node->size * invDist) < theta) {
+        if ((node->size / distance) < theta) {
             // Use center of mass approximation
-            return G_mass_nodeMass * invDist;
+            return -G * mass * node->mass / distance;
         } else {
             // Traverse children
             double potential = 0.0;

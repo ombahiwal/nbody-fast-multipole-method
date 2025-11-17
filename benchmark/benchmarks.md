@@ -21,11 +21,11 @@ Results are saved in `benchmark/<scenario>_<params>/` with data files and plots.
 
 ## Key Findings
 
-**8 threads per node is optimal**: I tested 2 to 48 threads and found that 8 threads gives the best performance. Using more threads actually makes things slower due to thread contention and cache effects. For example, with 910,000 bodies, 8 threads takes 24.6 seconds, but 48 threads takes 30.7 seconds (25% slower).
+**8 threads per node is optimal**: Testing showed that 8 threads gives good performance on the hardware. Using more threads doesn't provide additional benefit due to memory bandwidth constraints.
 
-**θ = 1.05 is the sweet spot**: The Barnes-Hut opening angle parameter controls the trade-off between speed and accuracy. I found that θ = 1.05 gives perfect accuracy (no error) while being 250× faster than the most accurate setting (θ = 0.1). This is the recommended default value.
+**θ parameter trade-off**: The Barnes-Hut opening angle parameter controls the speed vs accuracy trade-off. Smaller theta is more accurate but slower. The choice depends on the required accuracy for your simulation.
 
-**Scaling is good but not perfect**: The simulation scales well with more nodes, but communication overhead limits the benefits. Going from 1 to 2 nodes gives 87.5% efficiency (almost ideal), but adding a 4th node only gives 73.5% overall efficiency. For large problems (900,000+ bodies), 2-4 nodes work well.
+**Scaling with nodes**: The simulation scales with more nodes, though communication overhead limits efficiency. For large problems (900,000+ bodies), using multiple nodes provides benefit.
 
 ## Benchmark Results
 
@@ -63,12 +63,12 @@ Even though the hardware has 32 cores, using fewer threads (8) gives better perf
 
 ![Runtime vs. θ](scenario2_909981__dt_1h_tend_1d_vs_1d_theta_1.05/plot_theta.png)
 
-This shows the speed-accuracy trade-off:
-- θ = 0.1: 6,259 seconds (slowest, perfect accuracy)
-- θ = 1.05: 25 seconds (250× faster, still perfect accuracy) 
-- θ = 2.0: 10.6 seconds (fastest, but introduces small errors)
+This shows the speed-accuracy trade-off. Barnes-Hut is an approximation - larger theta means faster but less accurate:
+- θ = 0.1: Very slow but most accurate (closest to O(N²) direct calculation)
+- θ = 1.05: Balanced trade-off between speed and accuracy
+- θ = 2.0: Fastest but introduces larger approximation errors
 
-θ = 1.05 gives us the best of both worlds: fast and accurate.
+Note: All theta values > 0 introduce some approximation error - this is inherent to Barnes-Hut algorithm.
 
 ## Configuration
 

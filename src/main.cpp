@@ -197,11 +197,7 @@ int main(int argc, char* argv[]) {
         orbit_classes.resize(num_bodies);
     }
 
-    // Phase 2.1: Incremental octree update - keep octree alive across timesteps
-    // Phase 3.2: Memory pool for octree nodes
-    // For large datasets, use a reasonable initial pool size
-    // The pool will grow automatically as needed, but we start with a moderate size
-    // to avoid allocating too much memory upfront
+    // Initialize octree and memory pool for Barnes-Hut
     size_t pool_size = std::min(static_cast<size_t>(65536), std::max(static_cast<size_t>(8192), static_cast<size_t>(num_bodies / 20)));
     OctreeNode* octree_root = nullptr;
     OctreeNodePool* octree_pool = nullptr;
@@ -327,46 +323,26 @@ int main(int argc, char* argv[]) {
         t += dt_val;
         step++;
 
-        // Optimization: MPI Communication Pattern - Use non-blocking collectives with proper overlap
-        // Phase 2.2: Overlap MPI communication with computation
-        // Start non-blocking gather of positions - this allows communication to proceed while we do other work
-        MPI_Request gather_request;
-        MPI_Iallgatherv(local_positions.data(), local_n, MPI_VECTOR,
-                        positions.data(), sendcounts.data(), displs.data(), MPI_VECTOR,
-                        MPI_COMM_WORLD, &gather_request);
-        
-        // While communication is in progress, do local work that doesn't need global positions
-        // Reset accelerations in parallel (this doesn't need global positions)
-        size_t n = local_positions.size();
-        #pragma omp parallel for schedule(static)
-        for (size_t i = 0; i < n; ++i) {
-            local_accelerations[i].ax = 0.0;
-            local_accelerations[i].ay = 0.0;
-            local_accelerations[i].az = 0.0;
-        }
-        
-        // Wait for gather to complete before using positions
-        MPI_Wait(&gather_request, MPI_STATUS_IGNORE);
+        // gather updated positions from all processes for next acceleration calculation
+        MPI_Allgatherv(local_positions.data(), local_n, MPI_VECTOR,
+                       positions.data(), sendcounts.data(), displs.data(), MPI_VECTOR,
+                       MPI_COMM_WORLD);
 
-        // Phase 2.1: Compute new accelerations with incremental octree update
-        // Optimization: Accelerations are already reset above, computeAccelerations no longer resets them (redundancy removed)
+        // compute new accelerations based on updated positions
         computeAccelerations(masses, positions, local_masses, local_positions, local_accelerations, G, theta, softening, octree_root, octree_pool);
 
         // update velocities by another half step using new accelerations
-        // Phase 2.3: Optimize OpenMP scheduling - static for uniform work distribution
-        const double dt_half = dt_val * 0.5;  // Pre-compute constant
         #pragma omp parallel for schedule(static)
         for (int i = 0; i < local_n; i++) {
-            local_velocities[i].vx += local_accelerations[i].ax * dt_half;
-            local_velocities[i].vy += local_accelerations[i].ay * dt_half;
-            local_velocities[i].vz += local_accelerations[i].az * dt_half;
+            local_velocities[i].vx += local_accelerations[i].ax * dt_val * 0.5;
+            local_velocities[i].vy += local_accelerations[i].ay * dt_val * 0.5;
+            local_velocities[i].vz += local_accelerations[i].az * dt_val * 0.5;
         }
 
         // check if it's time to save visualization data
         if (t >= vs_counter * vs_val) {
   
             // compute global energies
-            // Phase 3.3: Pass octree_root to enable Barnes-Hut potential energy calculation
             double kinetic_energy = 0.0, potential_energy = 0.0, total_energy = 0.0, virial_equilibrium = 0.0;
             computeGlobalEnergiesParallel(masses, positions, local_velocities, G,
                                         rank, size, displs, sendcounts, local_n,
@@ -400,13 +376,18 @@ int main(int argc, char* argv[]) {
     auto simulation_end = MPI_Wtime(); // end simulation timing
     LOG(0, "simulation completed.");
 
-    // Phase 3.2: Clean up octree root via pool (was kept alive for incremental updates)
-    if (octree_root != nullptr && octree_pool != nullptr) {
-        octree_pool->deallocate(octree_root);
+    // Clean up octree and memory pool
+    if (octree_root != nullptr) {
+        if (octree_pool != nullptr) {
+            octree_root->clear(octree_pool);
+            octree_pool->deallocate(octree_root);
+        } else {
+            octree_root->clear();
+            delete octree_root;
+        }
         octree_root = nullptr;
     }
     
-    // Clean up memory pool (must happen before MPI_Finalize)
     delete octree_pool;
     octree_pool = nullptr;
 
