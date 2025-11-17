@@ -108,7 +108,7 @@ void computeForceOnBody(double mass, const Position& position, Acceleration& acc
  * @param root      Reference to the root node pointer (will be created).
  */
 void buildOctree(const std::vector<double>& masses, const std::vector<Position>& positions, OctreeNode*& root, OctreeNodePool* pool) {
-    // Phase 1.5: Parallelize bounding box calculation
+    // Parallelize bounding box calculation
     double xMin = std::numeric_limits<double>::max();
     double xMax = std::numeric_limits<double>::lowest();
     double yMin = xMin, yMax = xMax;
@@ -133,7 +133,6 @@ void buildOctree(const std::vector<double>& masses, const std::vector<Position>&
     // Create the root node
     if (root != nullptr) {
         if (pool != nullptr) {
-            // Phase 3.2: Return root to pool
             root->clear(pool);
             pool->deallocate(root);
         } else {
@@ -143,7 +142,6 @@ void buildOctree(const std::vector<double>& masses, const std::vector<Position>&
     }
     
     if (pool != nullptr) {
-        // Phase 3.2: Allocate root from pool
         root = pool->allocate(xCenter, yCenter, zCenter, size);
         if (root == nullptr) {
             std::cerr << "ERROR: Failed to allocate root node from pool" << std::endl;
@@ -463,7 +461,6 @@ void buildOctreeNode(OctreeNode* node,
         node->bodyIndex = -1;
     }
 
-    // Optimization: Parallelize octant division for better load balancing
     // Divide bodies among the 8 octants
     std::vector<std::vector<int>> octantIndices(8);
     
@@ -523,7 +520,6 @@ void buildOctreeNode(OctreeNode* node,
 
             // Create the child node
             if (pool != nullptr) {
-                // Phase 3.2: Use memory pool
                 node->children[i] = pool->allocate(childXCenter, childYCenter, childZCenter, childSize);
                 if (node->children[i] == nullptr) {
                     std::cerr << "ERROR: Failed to allocate child node from pool" << std::endl;
@@ -537,10 +533,7 @@ void buildOctreeNode(OctreeNode* node,
                 }
             }
 
-            // Optimization: Create tasks only for non-trivial subtrees to reduce overhead
-            // Only create tasks if there are enough bodies to justify parallelization
-            // This improves load balancing and reduces task creation overhead
-            // Use bodyIndices.size() instead of positions.size() for more accurate threshold per subtree
+            // Create tasks only for non-trivial subtrees
             const size_t MIN_BODIES_FOR_TASK = std::max(static_cast<size_t>(20), 
                                                          static_cast<size_t>(bodyIndices.size()) / (omp_get_max_threads() * 4));
             

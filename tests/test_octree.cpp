@@ -234,50 +234,6 @@ TEST_F(OctreeTest, InsertBody_MultipleBodiesMinNodeSize) {
     // Node should handle multiple bodies (implementation may keep as leaf or not)
 }
 
-TEST_F(OctreeTest, UpdateCenterOfMassOptimized_SingleBody) {
-    // Test updateCenterOfMassOptimized with single body
-    OctreeNode* node = new OctreeNode(0.0, 0.0, 0.0, 100.0);
-    
-    std::vector<double> masses = {10.0};
-    std::vector<Position> positions = {{10.0, 10.0, 10.0}};
-    node->insertBody(0, masses, positions);
-
-    double old_comX = node->comX;
-    
-    // Update positions
-    positions[0] = {20.0, 20.0, 20.0};
-    node->updateCenterOfMassOptimized(masses, positions);
-
-    // Center of mass should update
-    EXPECT_NE(node->comX, old_comX);
-
-    node->clear();
-    delete node;
-}
-
-TEST_F(OctreeTest, UpdateCenterOfMassOptimized_MultipleBodies) {
-    // Test updateCenterOfMassOptimized with multiple bodies
-    OctreeNode* node = new OctreeNode(0.0, 0.0, 0.0, 100.0);
-    
-    std::vector<double> masses = {10.0, 20.0};
-    std::vector<Position> positions = {{10.0, 10.0, 10.0}, {-10.0, -10.0, -10.0}};
-    node->insertBody(0, masses, positions);
-    node->insertBody(1, masses, positions);
-
-    double old_comX = node->comX;
-    
-    // Update positions
-    positions[0] = {20.0, 20.0, 20.0};
-    positions[1] = {-20.0, -20.0, -20.0};
-    node->updateCenterOfMassOptimized(masses, positions);
-
-    // Center of mass should update
-    EXPECT_NE(node->comX, old_comX);
-
-    node->clear();
-    delete node;
-}
-
 TEST_F(OctreeTest, BuildOctree_WithExistingRoot) {
     // Test buildOctree when root already exists (should clean up old root)
     OctreeNodePool pool(10);

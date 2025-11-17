@@ -18,7 +18,8 @@ The previous implementation attempted to reuse the octree across timesteps by on
 5. **Violates core assumption** of the algorithm
 
 ### The Fix ✅
-- **Removed incremental octree updates** (`updateCenterOfMassOptimized`)
+- **Removed incremental octree updates** (`updateCenterOfMassOptimized`, `updateCenterOfMass`, etc.)
+- **Removed unused functions** from octree.cpp and octree.h
 - **Restore full octree rebuild** every timestep (as algorithm requires)
 - Bodies are properly re-inserted into correct octants each timestep
 - Octree structure remains valid
@@ -41,7 +42,29 @@ buildOctree(...);  // Rebuild every timestep
 
 ---
 
-## ISSUE 2: False Accuracy Claims ❌
+## ISSUE 2: Dangerous -ffast-math Compiler Flag ❌
+
+### The Problem
+The CMakeLists.txt included `-ffast-math` compiler flag which:
+- **Violates IEEE 754** floating-point standard
+- Allows **non-associative** operations: `(a+b)+c ≠ a+(b+c)`
+- Can break **energy conservation** in N-body simulations
+- Produces **non-deterministic results** (different thread order = different answer)
+- **Unacceptable for scientific computing** where numerical stability matters
+
+### The Fix ✅
+- **Removed `-ffast-math`** from CMakeLists.txt
+- **Removed `-mtune=native` and `-funroll-loops`** (marginal gains, not worth it)
+- **Kept `-O3 -march=native`** (safe optimizations)
+- **Cleaned up "Phase X.Y" comments** from optimization flags
+
+**Changed:**
+```cmake
+# OLD: -O3 -march=native -mtune=native -ffast-math -funroll-loops
+# NEW: -O3 -march=native (safe, still very fast)
+```
+
+## ISSUE 3: False Accuracy Claims ❌
 
 ### The Problem
 Documentation claimed **"θ = 1.05: still perfect accuracy"** which is:
@@ -63,7 +86,7 @@ NEW: "θ = 1.05: Balanced trade-off between speed and accuracy"
 
 ---
 
-## ISSUE 3: Invalid Error Measurement ❌
+## ISSUE 4: Invalid Error Measurement ❌
 
 ### The Problem
 Used "Distance Sum Difference" as error metric, which is **meaningless** because:
@@ -81,7 +104,7 @@ Used "Distance Sum Difference" as error metric, which is **meaningless** because
 
 ---
 
-## ISSUE 4: Blocking vs Non-Blocking MPI ❌
+## ISSUE 5: Blocking vs Non-Blocking MPI ❌
 
 ### The Problem
 Changed to non-blocking MPI communication (`MPI_Iallgatherv`) claiming to "hide latency" but:
@@ -96,7 +119,7 @@ Changed to non-blocking MPI communication (`MPI_Iallgatherv`) claiming to "hide 
 
 ---
 
-## ISSUE 5: Over-Optimization Comments ❌
+## ISSUE 6: Misleading Optimization Comments ❌
 
 ### The Problem
 Code was littered with "Phase 1.1", "Phase 2.2", "Phase 3.3" comments claiming optimizations that:
@@ -105,7 +128,7 @@ Code was littered with "Phase 1.1", "Phase 2.2", "Phase 3.3" comments claiming o
 - Gave false impression of sophisticated optimization
 
 ### The Fix ✅
-- **Removed misleading optimization comments**
+- **Removed misleading "Phase X.Y" comments**
 - Code is now clean and focused on correctness
 - No false claims about performance improvements
 
@@ -115,8 +138,8 @@ Code was littered with "Phase 1.1", "Phase 2.2", "Phase 3.3" comments claiming o
 
 ### Still Using (These are OK):
 1. **Memory pool** for octree nodes - valid optimization, doesn't affect correctness
-2. **OpenMP parallelization** with `schedule(static)` - standard practice
-3. **Compiler flags** (`-O3 -march=native`) - standard optimization
+2. **OpenMP parallelization** for octree building and force computation - algorithmically correct
+3. **Compiler flags** (`-O3 -march=native`) - safe, standard optimizations
 
 ### Key Principle
 **Correctness First, Performance Second**
