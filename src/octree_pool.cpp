@@ -5,7 +5,8 @@
 #include <cstdlib>
 
 /**
- * @brief Phase 3.2: Memory pool for OctreeNode objects.
+ * @brief Memory pool for OctreeNode objects.
+ *        Pre-allocates nodes to reduce malloc/free overhead during octree construction.
  */
 
 OctreeNodePool::OctreeNodePool(size_t initial_size)

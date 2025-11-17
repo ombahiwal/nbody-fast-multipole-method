@@ -114,7 +114,7 @@ TEST_F(BarnesHutTest, BuildOctreeParallelSimple) {
     };
     OctreeNode* root = nullptr;
 
-    buildOctreeParallel(masses, positions, root);
+    buildOctree(masses, positions, root);
 
     EXPECT_NE(root, nullptr);
     EXPECT_DOUBLE_EQ(root->mass, 45.0);
@@ -325,9 +325,9 @@ TEST_F(BarnesHutTest, BuildOctreeParallelEmpty) {
     std::vector<Position> positions;
     OctreeNode* root = nullptr;
 
-    buildOctreeParallel(masses, positions, root);
+    buildOctree(masses, positions, root);
     
-    // buildOctreeParallel creates a root node even for empty input (to calculate bounds)
+    // buildOctree creates a root node even for empty input (to calculate bounds)
     // So root should not be nullptr, but should have zero mass
     if (root != nullptr) {
         EXPECT_DOUBLE_EQ(root->mass, 0.0);

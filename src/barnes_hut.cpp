@@ -233,7 +233,6 @@ void computeGlobalEnergiesParallel(const std::vector<double>& masses,
     double local_potential = 0.0;
 
     // Compute local kinetic energy
-    // Phase 3.1: Add SIMD vectorization for independent operations
     #pragma omp parallel for reduction(+:local_kinetic) schedule(static)
     for (int i = 0; i < local_n; i++) {
         double v2 = local_velocities[i].vx * local_velocities[i].vx +
@@ -242,8 +241,8 @@ void computeGlobalEnergiesParallel(const std::vector<double>& masses,
         local_kinetic += 0.5 * masses[start_i + i] * v2;
     }
 
-    // Phase 3.3: Use Barnes-Hut octree for potential energy if available (O(N log N) vs O(N²))
-    // Otherwise fall back to direct calculation (for backward compatibility)
+    // Use Barnes-Hut octree for potential energy if available (O(N log N) vs O(N²))
+    // Otherwise fall back to direct calculation
     if (octree_root != nullptr) {
         // Use Barnes-Hut approximation: O(N log N) instead of O(N²)
         #pragma omp parallel for reduction(+:local_potential) schedule(static)
@@ -285,7 +284,7 @@ void computeGlobalEnergiesParallel(const std::vector<double>& masses,
 }
 
 /**
- * @brief Phase 3.3: Computes potential energy contribution for a body using Barnes-Hut approximation.
+ * @brief Computes potential energy contribution for a body using Barnes-Hut approximation.
  */
 double computePotentialEnergyOnBody(double mass, const Position& position,
                                     OctreeNode* node, double G, double theta, double softening) {
@@ -324,105 +323,6 @@ double computePotentialEnergyOnBody(double mass, const Position& position,
                 }
             }
             return potential;
-        }
-    }
-}
-
-
-/**
- * @brief Builds the octree in parallel.
- *
- * Constructs the Barnes-Hut octree by recursively dividing the space
- * and inserting bodies into the tree. Parallelism is achieved using
- * OpenMP tasks, and task creation is controlled based on the current
- * depth to balance overhead and performance.
- *
- * @param masses Vector of masses of the bodies.
- * @param positions Vector of positions of the bodies.
- * @param root Reference to the pointer of the root node (will be created).
- */
-void buildOctreeParallel(const std::vector<double>& masses,
-                 const std::vector<Position>& positions,
-                 OctreeNode*& root,
-                 OctreeNodePool* pool) {
-    // determine the bounding cube that contains all bodies
-    double xMin = std::numeric_limits<double>::max();
-    double xMax = std::numeric_limits<double>::lowest();
-    double yMin = xMin, yMax = xMax;
-    double zMin = xMin, zMax = xMax;
-
-    int num_bodies = positions.size();
-
-    for (const auto& pos : positions) {
-        if (pos.x < xMin) xMin = pos.x;
-        if (pos.x > xMax) xMax = pos.x;
-        if (pos.y < yMin) yMin = pos.y;
-        if (pos.y > yMax) yMax = pos.y;
-        if (pos.z < zMin) zMin = pos.z;
-        if (pos.z > zMax) zMax = pos.z;
-    }
-
-    double size = std::max({ xMax - xMin, yMax - yMin, zMax - zMin });
-    double xCenter = (xMin + xMax) / 2.0;
-    double yCenter = (yMin + yMax) / 2.0;
-    double zCenter = (zMin + zMax) / 2.0;
-
-    // create the root node
-    if (root != nullptr) {
-        if (pool != nullptr) {
-            // Phase 3.2: Return root to pool
-            root->clear(pool);
-            pool->deallocate(root);
-        } else {
-            root->clear();
-            delete root;
-        }
-    }
-    
-    if (pool != nullptr) {
-        // Phase 3.2: Allocate root from pool
-        root = pool->allocate(xCenter, yCenter, zCenter, size);
-        if (root == nullptr) {
-            std::cerr << "ERROR: Failed to allocate root node from pool" << std::endl;
-            std::abort();
-        }
-    } else {
-        root = new OctreeNode(xCenter, yCenter, zCenter, size);
-        if (root == nullptr) {
-            std::cerr << "ERROR: Failed to allocate root node" << std::endl;
-            std::abort();
-        }
-    }
-
-    // indices of bodies to insert
-    std::vector<int> bodyIndices(num_bodies);
-    for (int i = 0; i < num_bodies; ++i) {
-        bodyIndices[i] = i;
-    }
-
-    // enable nested parallelism for OpenMP
-    // omp_set_nested(1);
-    
-
-    // determine max depth for task creation based on max available threads
-    int maxThreads = omp_get_max_threads();
-    int MAX_DEPTH_FOR_TASKS = 0;
-    int temp = 1;
-    while (temp * 8 <= maxThreads) {
-        temp *= 8; // each level increases the potential number of tasks by up to 8
-        MAX_DEPTH_FOR_TASKS++;
-    }
-
-    // std::cout << "MAX: " << MAX_DEPTH_FOR_TASKS << std::endl;
-    
-    omp_set_max_active_levels(MAX_DEPTH_FOR_TASKS); 
-    // start the parallel region
-    #pragma omp parallel
-    {
-        #pragma omp single nowait
-        {
-            // Begin building the octree from the root node
-            buildOctreeNode(root, masses, positions, bodyIndices, 0, MAX_DEPTH_FOR_TASKS, pool);
         }
     }
 }

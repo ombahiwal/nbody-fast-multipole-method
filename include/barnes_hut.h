@@ -16,8 +16,8 @@
  * @param G                    Gravitational constant.
  * @param theta                Barnes-Hut opening angle parameter.
  * @param softening            Softening parameter to prevent singularities.
- * @param octree_root          Reference to octree root pointer (Phase 2.1: reused across timesteps).
- *                             Pass nullptr on first call, will be created and reused.
+ * @param octree_root          Reference to octree root pointer.
+ *                             Rebuilt every timestep for correctness.
  */
 void computeAccelerations(const std::vector<double>& masses,
                           const std::vector<Position>& positions,
@@ -52,23 +52,6 @@ void computeForceOnBody(double mass, const Position& position, Acceleration& acc
  * @param root       Reference to the pointer of the root node (will be created).
  */
 void buildOctree(const std::vector<double>& masses, const std::vector<Position>& positions, OctreeNode*& root, OctreeNodePool* pool = nullptr);
-
-/**
- * @brief Builds the octree in parallel.
- *
- * Constructs the Barnes-Hut octree by recursively dividing the space
- * and inserting bodies into the tree. Parallelism is achieved using
- * OpenMP tasks, and task creation is controlled based on the current
- * depth to balance overhead and performance.
- *
- * @param masses     Vector of masses of the bodies.
- * @param positions  Vector of positions of the bodies.
- * @param root       Reference to the pointer of the root node (will be created).
- */
-void buildOctreeParallel(const std::vector<double>& masses,
-                         const std::vector<Position>& positions,
-                         OctreeNode*& root,
-                         OctreeNodePool* pool = nullptr);
 
 /**
  * @brief Recursively builds the octree nodes.
@@ -129,7 +112,7 @@ void computeGlobalEnergiesParallel(const std::vector<double>& masses,
                                    double softening = 1e-11);
 
 /**
- * @brief Phase 3.3: Computes potential energy contribution for a body using Barnes-Hut approximation.
+ * @brief Computes potential energy contribution for a body using Barnes-Hut approximation.
  *
  * @param mass         Mass of the body.
  * @param position     Position of the body.

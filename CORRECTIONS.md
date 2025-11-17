@@ -127,10 +127,23 @@ Code was littered with "Phase 1.1", "Phase 2.2", "Phase 3.3" comments claiming o
 - Were wrong (incremental updates)
 - Gave false impression of sophisticated optimization
 
+Additionally:
+- **Duplicate `buildOctreeParallel` function** - exact copy of `buildOctree` serving no purpose
+- **Misleading header comment** - claimed octree was "reused across timesteps" when it's rebuilt
+- **"Phase X.Y" still present** in multiple files after initial cleanup
+
 ### The Fix ✅
-- **Removed misleading "Phase X.Y" comments**
+- **Removed ALL "Phase X.Y" comments** from entire codebase
+- **Removed duplicate `buildOctreeParallel()` function** - `buildOctree()` already does parallel building
+- **Fixed header documentation** - octree is "rebuilt every timestep for correctness"
 - Code is now clean and focused on correctness
 - No false claims about performance improvements
+
+**Files cleaned:**
+- `src/barnes_hut.cpp` - Removed Phase 3.1, 3.2, 3.3 comments, removed duplicate function
+- `src/octree_pool.cpp` - Removed Phase 3.2 comment
+- `include/barnes_hut.h` - Fixed misleading "reused across timesteps" comment, removed duplicate declaration
+- `tests/test_barnes_hut.cpp` - Updated to use `buildOctree` instead of removed duplicate
 
 ---
 
