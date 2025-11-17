@@ -198,13 +198,23 @@ int main(int argc, char* argv[]) {
     size_t pool_size = std::min(static_cast<size_t>(65536), std::max(static_cast<size_t>(8192), static_cast<size_t>(num_bodies / 20)));
     OctreeNode* octree_root = nullptr;
     OctreeNodePool* octree_pool = nullptr;
-    try {
-        octree_pool = new OctreeNodePool(pool_size);
-    } catch (const std::bad_alloc& e) {
-        if (rank == 0) {
-            std::cerr << "ERROR: Failed to allocate memory pool: " << e.what() << std::endl;
+
+    bool enable_octree_pool = true;
+#ifdef _OPENMP
+    enable_octree_pool = (omp_get_max_threads() <= 1);
+#endif
+
+    if (enable_octree_pool) {
+        try {
+            octree_pool = new OctreeNodePool(pool_size);
+        } catch (const std::bad_alloc& e) {
+            if (rank == 0) {
+                std::cerr << "ERROR: Failed to allocate memory pool: " << e.what() << std::endl;
+            }
+            MPI_Abort(MPI_COMM_WORLD, 1);
         }
-        MPI_Abort(MPI_COMM_WORLD, 1);
+    } else if (rank == 0 && logging_enabled) {
+        LOG(0, "Octree memory pool disabled for multi-threaded build to avoid shared-state contention.");
     }
 
     // broadcast masses and positions to all processes

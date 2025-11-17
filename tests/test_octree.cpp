@@ -229,9 +229,34 @@ TEST_F(OctreeTest, InsertBody_MultipleBodiesMinNodeSize) {
     node.insertBody(0, masses, positions);
     node.insertBody(1, masses, positions);
 
-    // Should update center of mass instead of subdividing
-    EXPECT_GT(node.mass, 0.0);
-    // Node should handle multiple bodies (implementation may keep as leaf or not)
+    EXPECT_FALSE(node.isLeaf);
+    EXPECT_EQ(node.bodyIndex, -1);
+
+    int oct0 = node.getOctant(positions[0], 0);
+    int oct1 = node.getOctant(positions[1], 1);
+    EXPECT_NE(oct0, oct1);
+    ASSERT_NE(node.children[oct0], nullptr);
+    ASSERT_NE(node.children[oct1], nullptr);
+    EXPECT_EQ(node.children[oct0]->bodyIndex, 0);
+    EXPECT_EQ(node.children[oct1]->bodyIndex, 1);
+}
+
+TEST_F(OctreeTest, InsertBody_IdenticalPositionsAreSplit) {
+    OctreeNode node(0.0, 0.0, 0.0, 1e-16);
+    std::vector<double> masses = {10.0, 15.0};
+    std::vector<Position> positions = {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
+
+    node.insertBody(0, masses, positions);
+    node.insertBody(1, masses, positions);
+
+    EXPECT_FALSE(node.isLeaf);
+    EXPECT_EQ(node.bodyIndex, -1);
+
+    int oct0 = node.getOctant(positions[0], 0);
+    int oct1 = node.getOctant(positions[1], 1);
+    EXPECT_NE(oct0, oct1);
+    ASSERT_NE(node.children[oct0], nullptr);
+    ASSERT_NE(node.children[oct1], nullptr);
 }
 
 TEST_F(OctreeTest, BuildOctree_WithExistingRoot) {

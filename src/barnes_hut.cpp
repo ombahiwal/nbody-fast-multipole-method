@@ -121,15 +121,26 @@ void computeForceOnBody(double mass, const Position& position, Acceleration& acc
  * @param root      Reference to the root node pointer (will be created).
  */
 void buildOctree(const std::vector<double>& masses, const std::vector<Position>& positions, OctreeNode*& root, OctreeNodePool* pool) {
-    // Parallelize bounding box calculation
+    if (positions.empty()) {
+        if (root != nullptr) {
+            if (pool != nullptr) {
+                root->clear(pool);
+                pool->deallocate(root);
+            } else {
+                root->clear();
+                delete root;
+            }
+            root = nullptr;
+        }
+        return;
+    }
+
     double xMin = std::numeric_limits<double>::max();
     double xMax = std::numeric_limits<double>::lowest();
     double yMin = xMin, yMax = xMax;
     double zMin = xMin, zMax = xMax;
 
-    #pragma omp parallel for reduction(min:xMin,yMin,zMin) reduction(max:xMax,yMax,zMax)
-    for (size_t i = 0; i < positions.size(); ++i) {
-        const auto& pos = positions[i];
+    for (const auto& pos : positions) {
         if (pos.x < xMin) xMin = pos.x;
         if (pos.x > xMax) xMax = pos.x;
         if (pos.y < yMin) yMin = pos.y;
@@ -139,63 +150,41 @@ void buildOctree(const std::vector<double>& masses, const std::vector<Position>&
     }
 
     double size = std::max({ xMax - xMin, yMax - yMin, zMax - zMin });
-    double xCenter = (xMin + xMax) / 2.0;
-    double yCenter = (yMin + yMax) / 2.0;
-    double zCenter = (zMin + zMax) / 2.0;
+    double xCenter = (xMin + xMax) * 0.5;
+    double yCenter = (yMin + yMax) * 0.5;
+    double zCenter = (zMin + zMax) * 0.5;
 
-    // Create the root node
-    if (root != nullptr) {
-        if (pool != nullptr) {
-            root->clear(pool);
-            pool->deallocate(root);
-        } else {
-            root->clear();
-            delete root;
+    auto assignRoot = [&](OctreeNode* newRoot) {
+        if (root != nullptr) {
+            if (pool != nullptr) {
+                root->clear(pool);
+                pool->deallocate(root);
+            } else {
+                root->clear();
+                delete root;
+            }
         }
-    }
-    
+        root = newRoot;
+    };
+
     if (pool != nullptr) {
-        root = pool->allocate(xCenter, yCenter, zCenter, size);
-        if (root == nullptr) {
+        OctreeNode* newRoot = pool->allocate(xCenter, yCenter, zCenter, size);
+        if (newRoot == nullptr) {
             std::cerr << "ERROR: Failed to allocate root node from pool" << std::endl;
             std::abort();
         }
+        assignRoot(newRoot);
     } else {
-        root = new OctreeNode(xCenter, yCenter, zCenter, size);
-        if (root == nullptr) {
+        OctreeNode* newRoot = new OctreeNode(xCenter, yCenter, zCenter, size);
+        if (newRoot == nullptr) {
             std::cerr << "ERROR: Failed to allocate root node" << std::endl;
             std::abort();
         }
+        assignRoot(newRoot);
     }
 
-    // Optimization: Use buildOctreeNode with parallel tasks instead of sequential insertion
-    // This avoids contention at root level by dividing bodies into octants first
-    // Pre-allocate and initialize body indices in parallel
-    std::vector<int> bodyIndices(positions.size());
-    #pragma omp parallel for schedule(static)
     for (size_t i = 0; i < positions.size(); ++i) {
-        bodyIndices[i] = static_cast<int>(i);
-    }
-
-    // determine max depth for task creation based on max available threads
-    int maxThreads = omp_get_max_threads();
-    int MAX_DEPTH_FOR_TASKS = 0;
-    int temp = 1;
-    while (temp * 8 <= maxThreads) {
-        temp *= 8; // each level increases the potential number of tasks by up to 8
-        MAX_DEPTH_FOR_TASKS++;
-    }
-    
-    omp_set_max_active_levels(MAX_DEPTH_FOR_TASKS);
-    
-    // start the parallel region for tree building
-    #pragma omp parallel
-    {
-        #pragma omp single nowait
-        {
-            // Begin building the octree from the root node using parallel tasks
-            buildOctreeNode(root, masses, positions, bodyIndices, 0, MAX_DEPTH_FOR_TASKS, pool);
-        }
+        root->insertBody(static_cast<int>(i), masses, positions, pool);
     }
 }
 
@@ -277,11 +266,12 @@ void computeGlobalEnergiesParallel(const std::vector<double>& masses,
                 double dx = positions[j].x - positions[i].x;
                 double dy = positions[j].y - positions[i].y;
                 double dz = positions[j].z - positions[i].z;
-                double distSqr = dx*dx + dy*dy + dz*dz + softening*softening;
-                double dist = std::sqrt(distSqr);
-                if (dist > 0.0) {
-                    local_potential += -G * masses[i] * masses[j] / dist;
+                double distSqr = dx*dx + dy*dy + dz*dz;
+                if (distSqr <= 0.0) {
+                    continue;
                 }
+                double dist = std::sqrt(distSqr);
+                local_potential += -G * masses[i] * masses[j] / dist;
             }
         }
     }
@@ -297,9 +287,6 @@ void computeGlobalEnergiesParallel(const std::vector<double>& masses,
     virial_equilibrium = (potential_energy != 0.0) ? -2.0 * (kinetic_energy / potential_energy) : 0.0;
 }
 
-/**
- * @brief Computes potential energy contribution for a body using Barnes-Hut approximation.
- */
 double computePotentialEnergyOnBody(double mass, const Position& position,
                                     OctreeNode* node, double G, double theta, double softening) {
     if (node == nullptr) {
@@ -309,242 +296,30 @@ double computePotentialEnergyOnBody(double mass, const Position& position,
     double dx = node->comX - position.x;
     double dy = node->comY - position.y;
     double dz = node->comZ - position.z;
-    
-    // CRITICAL: Barnes-Hut theta criterion must use GEOMETRIC distance (without softening)
+
     double distSqr_geometric = dx * dx + dy * dy + dz * dz;
-    
     if (distSqr_geometric < 1e-20) {
         return 0.0;  // Avoid self-interaction
     }
-    
+
     double distance_geometric = std::sqrt(distSqr_geometric);
 
     if (node->isLeaf) {
         if (node->bodyIndex >= 0) {
-            // Direct interaction with single body - use SOFTENED distance for potential
-            double distSqr_softened = distSqr_geometric + softening * softening;
-            double distance_softened = std::sqrt(distSqr_softened);
-            return -G * mass * node->mass / distance_softened;
+            return -G * mass * node->mass / distance_geometric;
         }
         return 0.0;
-    } else {
-        // Barnes-Hut criterion: use GEOMETRIC distance (not softened)
-        if ((node->size / distance_geometric) < theta) {
-            // Use center of mass approximation - use SOFTENED distance for potential
-            double distSqr_softened = distSqr_geometric + softening * softening;
-            double distance_softened = std::sqrt(distSqr_softened);
-            return -G * mass * node->mass / distance_softened;
-        } else {
-            // Traverse children
-            double potential = 0.0;
-            for (int i = 0; i < 8; ++i) {
-                if (node->children[i] != nullptr) {
-                    potential += computePotentialEnergyOnBody(mass, position, node->children[i], G, theta, softening);
-                }
-            }
-            return potential;
-        }
-    }
-}
-
-/**
- * @brief Recursively builds the octree nodes.
- *
- * Divides the bodies among child nodes and recursively builds the octree.
- * Uses OpenMP tasks to parallelize the construction up to a certain depth.
- *
- * @param node Pointer to the current octree node.
- * @param masses Vector of masses of the bodies.
- * @param positions Vector of positions of the bodies.
- * @param bodyIndices Indices of the bodies to be inserted into this node.
- * @param currentDepth Current depth in the octree.
- * @param MAX_DEPTH_FOR_TASKS Maximum depth to create tasks.
- */
-void buildOctreeNode(OctreeNode* node,
-                     const std::vector<double>& masses,
-                     const std::vector<Position>& positions,
-                     const std::vector<int>& bodyIndices,
-                     int currentDepth, 
-                     int MAX_DEPTH_FOR_TASKS,
-                     OctreeNodePool* pool) {
-    if (bodyIndices.empty()) {
-        return;
     }
 
-    if (bodyIndices.size() == 1) {
-        // Only one body; insert it into this node
-        int idx = bodyIndices[0];
-        node->insertBody(idx, masses, positions, pool);
-        return;
-    } else {
-        node->isLeaf = false;
-        node->bodyIndex = -1;
+    if ((node->size / distance_geometric) < theta) {
+        return -G * mass * node->mass / distance_geometric;
     }
 
-    // Divide bodies among the 8 octants
-    std::vector<std::vector<int>> octantIndices(8);
-    
-    // Reserve space to reduce reallocations (approximate: assume uniform distribution)
-    const size_t avgPerOctant = (bodyIndices.size() + 7) / 8;
-    for (auto& octant : octantIndices) {
-        octant.reserve(avgPerOctant + avgPerOctant / 4); // Add 25% buffer
-    }
-    
-    // Parallel division of bodies into octants
-    // Use thread-local storage to avoid contention, then merge
-    std::vector<std::vector<std::vector<int>>> threadLocalOctants(omp_get_max_threads());
-    for (auto& local : threadLocalOctants) {
-        local.resize(8);
-        for (auto& octant : local) {
-            octant.reserve(avgPerOctant / omp_get_max_threads() + 1);
-        }
-    }
-    
-    #pragma omp parallel
-    {
-        int tid = omp_get_thread_num();
-        #pragma omp for schedule(static)
-        for (size_t i = 0; i < bodyIndices.size(); ++i) {
-            int idx = bodyIndices[i];
-            int octant = node->getOctant(positions[idx]);
-            threadLocalOctants[tid][octant].push_back(idx);
-        }
-    }
-    
-    // Merge thread-local results (sequential, but fast - only happens once per node)
-    for (const auto& local : threadLocalOctants) {
-        for (int oct = 0; oct < 8; ++oct) {
-            octantIndices[oct].insert(octantIndices[oct].end(), 
-                                     local[oct].begin(), local[oct].end());
-        }
-    }
-
-    double offset = node->size / 4.0;
-    double childSize = node->size / 2.0;
-
-    // Count non-empty child nodes
-    int childCount = 0;
-    for (const auto& indices : octantIndices) {
-        if (!indices.empty()) {
-            ++childCount;
-        }
-    }
-
-    // Process each child node
-    int processedChildren = 0;
-    for (int i = 0; i < 8; ++i) {
-        if (!octantIndices[i].empty()) {
-            double childXCenter = node->xCenter + ((i & 1) ? offset : -offset);
-            double childYCenter = node->yCenter + ((i & 2) ? offset : -offset);
-            double childZCenter = node->zCenter + ((i & 4) ? offset : -offset);
-
-            // Create the child node
-            if (pool != nullptr) {
-                node->children[i] = pool->allocate(childXCenter, childYCenter, childZCenter, childSize);
-                if (node->children[i] == nullptr) {
-                    std::cerr << "ERROR: Failed to allocate child node from pool" << std::endl;
-                    std::abort();
-                }
-            } else {
-                node->children[i] = new OctreeNode(childXCenter, childYCenter, childZCenter, childSize);
-                if (node->children[i] == nullptr) {
-                    std::cerr << "ERROR: Failed to allocate child node" << std::endl;
-                    std::abort();
-                }
-            }
-
-            // Create tasks only for non-trivial subtrees
-            const size_t MIN_BODIES_FOR_TASK = std::max(static_cast<size_t>(20), 
-                                                         static_cast<size_t>(bodyIndices.size()) / (omp_get_max_threads() * 4));
-            
-            if (currentDepth < MAX_DEPTH_FOR_TASKS && octantIndices[i].size() >= MIN_BODIES_FOR_TASK) {
-                // Create a task for this child (only if it has enough bodies)
-                #pragma omp task final(currentDepth >= MAX_DEPTH_FOR_TASKS) mergeable \
-                default(none) firstprivate(i, currentDepth) shared(node, masses, positions, octantIndices, MAX_DEPTH_FOR_TASKS, pool)
-                {
-                    buildOctreeNode(node->children[i], masses, positions, octantIndices[i], currentDepth + 1, MAX_DEPTH_FOR_TASKS, pool);
-                }
-            } else {
-                // Process in the current thread (small subtrees or max depth reached)
-                // This reduces task overhead for small subtrees
-                buildOctreeNode(node->children[i], masses, positions, octantIndices[i], currentDepth + 1, MAX_DEPTH_FOR_TASKS, pool);
-            }
-
-            ++processedChildren;
-        }
-    }
-
-    // Wait for all tasks to complete
-    #pragma omp taskwait
-
-    // Update node's mass and center of mass
-    node->mass = 0.0;
-    node->comX = 0.0;
-    node->comY = 0.0;
-    node->comZ = 0.0;
-
+    double potential = 0.0;
     for (int i = 0; i < 8; ++i) {
         if (node->children[i] != nullptr) {
-            node->mass += node->children[i]->mass;
-            node->comX += node->children[i]->mass * node->children[i]->comX;
-            node->comY += node->children[i]->mass * node->children[i]->comY;
-            node->comZ += node->children[i]->mass * node->children[i]->comZ;
+            potential += computePotentialEnergyOnBody(mass, position, node->children[i], G, theta, softening);
         }
     }
-
-    if (node->mass > 0.0) {
-        node->comX /= node->mass;
-        node->comY /= node->mass;
-        node->comZ /= node->mass;
-    }
+    return potential;
 }
-
-
-//
-// We want to determine the maximum depth to create tasks so that we don't create more tasks than the
-// available number of threads, to avoid excessive overhead.
-//
-// Since at each level of the octree, a node can have up to 8 children, the maximum number of tasks
-// at depth 'd' is 8^d.
-//
-// We want the total number of tasks not to exceed the max number of threads. So we find the maximum
-// depth 'D' such that 8^D <= maxThreads.
-//
-// The calculation is done by starting with temp = 1, and multiplying temp by 8 until temp * 8 exceeds
-// maxThreads. The value of MAX_DEPTH_FOR_TASKS is the depth 'D' at which we should stop creating new tasks.
-//
-// For example, if maxThreads = 64:
-//
-// temp = 1         (depth 0)
-// temp = 8         (depth 1)
-// temp = 64        (depth 2)
-// temp = 512       (depth 3) // Exceeds maxThreads
-//
-// So MAX_DEPTH_FOR_TASKS = 2 (we can create tasks up to depth 2)
-
-//
-// Octree Construction with Parallelism:
-//
-// Each node can have up to 8 children (octants).
-//
-// Level 0: Root Node
-//          |
-//          +-- Level 1: Up to 8 child nodes (tasks created if currentDepth < MAX_DEPTH_FOR_TASKS)
-//                |
-//                +-- Level 2: Up to 8 child nodes per parent node
-//                      |
-//                      +-- Level 3: Up to 8 child nodes per parent node
-//                            |
-//                            ...
-//
-// At each level, the number of nodes (and potential tasks) increases by a factor of up to 8.
-//
-// The depth at which we stop creating new tasks is determined by MAX_DEPTH_FOR_TASKS, calculated based
-// on the maximum number of available threads. This ensures that we don't create more tasks than can be
-// efficiently handled.
-//
-// By limiting task creation to this depth, we balance between utilizing available threads and avoiding
-// the overhead of creating too many tasks.
-//
-// The bodies are inserted recursively into the octree, and the mass and center of mass are computed
-// after all child nodes have been processed.

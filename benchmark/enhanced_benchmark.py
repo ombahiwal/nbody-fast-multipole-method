@@ -113,6 +113,19 @@ class BenchmarkRunner:
                 'dy': float(dist_match.group(2)),
                 'dz': float(dist_match.group(3))
             }
+
+        # Extract energy diagnostics
+        energy_match = re.search(r'INITIAL_ENERGY:\s*([-\deE.+]+)', stdout)
+        if energy_match:
+            metrics['initial_energy'] = float(energy_match.group(1))
+
+        final_energy_match = re.search(r'FINAL_ENERGY:\s*([-\deE.+]+)', stdout)
+        if final_energy_match:
+            metrics['final_energy'] = float(final_energy_match.group(1))
+
+        drift_match = re.search(r'ENERGY_DRIFT:\s*([-\deE.+]+)', stdout)
+        if drift_match:
+            metrics['energy_drift'] = float(drift_match.group(1))
         
         return metrics
     
@@ -130,7 +143,15 @@ class BenchmarkRunner:
         }
         
         # Statistics for each metric
-        for metric in ['simulation_time', 'total_time', 'wall_time']:
+        tracked_metrics = [
+            'simulation_time',
+            'total_time',
+            'wall_time',
+            'initial_energy',
+            'final_energy',
+            'energy_drift'
+        ]
+        for metric in tracked_metrics:
             values = [m.get(metric) for m in successful_runs if metric in m]
             if values:
                 stats[metric] = {
@@ -255,7 +276,9 @@ def export_results(results: List[Dict], output_dir: Path, format: str = 'json'):
                 'stdev': stats.get('stdev', ''),
                 'min': stats.get('min', ''),
                 'max': stats.get('max', ''),
-                'runs': result.get('runs', '')
+                'runs': result.get('runs', ''),
+                'energy_drift_mean': result.get('energy_drift', {}).get('mean', ''),
+                'energy_drift_stdev': result.get('energy_drift', {}).get('stdev', '')
             }
             rows.append(row)
         

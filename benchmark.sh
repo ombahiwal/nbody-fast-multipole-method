@@ -99,94 +99,11 @@ plot_nodes_file="$benchmark_dir/plot_nodes.png"
 data_theta_file="$benchmark_dir/data_theta.dat"
 plot_theta_file="$benchmark_dir/plot_theta.png"
 
-# Final-state storage for theta comparisons
-final_states_dir="$benchmark_dir/final_states"
-mkdir -p "$final_states_dir"
-distance_sample_limit=${THETA_DIFF_SAMPLE:-0}
-
-# Helpers --------------------------------------------------------------------
-determine_save_file() {
-    local input_path="$1"
-    local dir
-    dir=$(dirname "$input_path")
-    local stem
-    stem=$(basename "$input_path")
-    stem="${stem%.*}"
-    local scenario_name="$stem"
-    if [[ "$stem" == scenario1* ]]; then
-        scenario_name="scenario1"
-    elif [[ "$stem" == scenario2* ]]; then
-        scenario_name="scenario2"
-    fi
-    echo "${dir}/${scenario_name}_save.csv"
-}
-
-sanitize_label() {
-    echo "$1" | tr '.' '_' | tr ':' '_'
-}
-
-copy_final_state() {
-    local destination="$1"
-    if [ ! -f "$save_file_path" ]; then
-        echo "Warning: final state file not found at $save_file_path" >&2
-        return 1
-    fi
-    cp "$save_file_path" "$destination"
-}
-
-distance_sum_from_files() {
-    local reference_file="$1"
-    local candidate_file="$2"
-    local limit="$3"
-    python3 - "$reference_file" "$candidate_file" "$limit" <<'PY'
-import csv
-import math
-import sys
-
-ref_path, cand_path, limit = sys.argv[1], sys.argv[2], int(sys.argv[3])
-
-def load_states(path, limit):
-    states = {}
-    with open(path, newline='') as fh:
-        reader = csv.DictReader(fh)
-        for row in reader:
-            name = row["name"]
-            states[name] = (float(row["x"]), float(row["y"]), float(row["z"]))
-            if limit and len(states) >= limit:
-                break
-    return states
-
-reference = load_states(ref_path, limit)
-total = 0.0
-count = 0
-with open(cand_path, newline='') as fh:
-    reader = csv.DictReader(fh)
-    for row in reader:
-        name = row["name"]
-        if name not in reference:
-            continue
-        ref_pos = reference[name]
-        cand_pos = (float(row["x"]), float(row["y"]), float(row["z"]))
-        total += math.sqrt(
-            (cand_pos[0] - ref_pos[0]) ** 2 +
-            (cand_pos[1] - ref_pos[1]) ** 2 +
-            (cand_pos[2] - ref_pos[2]) ** 2
-        )
-        count += 1
-        if limit and count >= limit:
-            break
-
-print(f"{total:.9f}")
-PY
-}
-
-save_file_path=$(determine_save_file "$file")
-
 # Initialize data files with headers
 echo "bodies nodes threads total_time" > "$data_bodies_file"
 echo "nodes threads total_time" > "$data_threads_file"
 echo "threads nodes total_time" > "$data_nodes_file"
-echo "theta runtime distance_sum_diff energy_drift relative_energy_error" > "$data_theta_file"
+echo "theta runtime energy_drift relative_energy_error" > "$data_theta_file"
 
 # Parameter Ranges
 body_counts=(1000 10000 50000 100000 300000 910000)
@@ -337,9 +254,9 @@ done
 echo "Phase 3 completed."
 
 # =======================
-# Phase 4: Runtime and Distance Sum vs. Theta
+# Phase 4: Runtime and Energy Drift vs. Theta
 # =======================
-echo "Starting Phase 4: Runtime and Distance Sum vs. Theta"
+echo "Starting Phase 4: Runtime and Energy Drift vs. Theta"
 
 # Sort theta_values in ascending order to identify the smallest theta
 sorted_theta_values=($(printf "%s\n" "${theta_values[@]}" | sort -n))
@@ -352,7 +269,6 @@ echo "      This may cause timeouts or very long runtimes."
 
 # Try to run the reference simulation, but allow fallback to next theta if it fails
 reference_found=false
-reference_state_file="$final_states_dir/reference_theta.csv"
 for attempt_theta in "${sorted_theta_values[@]}"; do
     echo "Attempting reference run with theta: $attempt_theta"
     metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$attempt_theta")
@@ -367,7 +283,6 @@ for attempt_theta in "${sorted_theta_values[@]}"; do
        [ "$energy_drift_ref" != "na" ]; then
         reference_theta=$attempt_theta
         reference_found=true
-        copy_final_state "$reference_state_file"
         echo "Reference run successful with theta: $reference_theta"
         break
     else
@@ -393,11 +308,10 @@ fi
 
 echo "Reference run completed: Theta=$reference_theta, TOTAL_TIME=$total_time_ref, ENERGY_DRIFT=$energy_drift_ref"
 
-# Record reference metrics with baseline errors
-echo "$reference_theta $total_time_ref 0.0 $energy_drift_ref 1.0" >> "$data_theta_file"
+# Record reference metrics with baseline errors (relative error = 1.0 for baseline)
+echo "$reference_theta $total_time_ref $energy_drift_ref 1.0" >> "$data_theta_file"
 
-# Run simulations for other thetas and compute distance_sum_diff
-# Skip the reference theta since we already ran it
+# Run simulations for other thetas (skip the reference theta since we already ran it)
 for current_theta in "${sorted_theta_values[@]}"; do
     # Skip if this is the reference theta (already recorded)
     if [ "$current_theta" = "$reference_theta" ]; then
@@ -424,20 +338,10 @@ for current_theta in "${sorted_theta_values[@]}"; do
         relative_error="na"
     fi
 
-    theta_label=$(sanitize_label "$current_theta")
-    state_copy="$final_states_dir/theta_${theta_label}.csv"
-    copy_final_state "$state_copy"
-
-    if [ -f "$reference_state_file" ] && [ -f "$state_copy" ]; then
-        distance_sum_diff=$(distance_sum_from_files "$reference_state_file" "$state_copy" "$distance_sample_limit")
-    else
-        distance_sum_diff="na"
-    fi
-
-    echo "Theta: $current_theta, TOTAL_TIME: $total_time, Energy Drift: $energy_drift, Relative Error: $relative_error, Distance Sum Diff: $distance_sum_diff"
+    echo "Theta: $current_theta, TOTAL_TIME: $total_time, Energy Drift: $energy_drift, Relative Error: $relative_error"
 
     # Record the metrics
-    echo "$current_theta $total_time $distance_sum_diff $energy_drift $relative_error" >> "$data_theta_file"
+    echo "$current_theta $total_time $energy_drift $relative_error" >> "$data_theta_file"
 done
 
 echo "Phase 4 completed."
@@ -539,7 +443,7 @@ else
     echo "Warning: Insufficient data for nodes plot"
 fi
 
-# 4. Runtime and Distance Sum Difference vs. Theta
+# 4. Runtime and Energy Drift vs. Theta
 if [ -f "$data_theta_file" ] && [ $(wc -l < "$data_theta_file") -gt 1 ]; then
     # Enhanced plotter already called above for all plots, just verify
     if [ ! -f "$plot_theta_file" ]; then
@@ -547,17 +451,17 @@ if [ -f "$data_theta_file" ] && [ $(wc -l < "$data_theta_file") -gt 1 ]; then
         gnuplot <<EOF
 set terminal pngcairo size 1200,800 enhanced font "Arial,12"
 set output "$plot_theta_file"
-set title "Runtime and Distance Sum Difference vs. Theta (θ)\n(Bodies: $fixed_bodies, Nodes: $fixed_nodes, Threads: $fixed_threads)"
+set title "Runtime and Energy Drift vs. Theta (θ)\n(Bodies: $fixed_bodies, Nodes: $fixed_nodes, Threads: $fixed_threads)"
 set xlabel "Theta (θ)"
 set ylabel "Runtime (s)"
-set y2label "Distance Sum Difference"
+set y2label "Energy Drift"
 set grid
 set key outside
 set ytics nomirror
 set y2tics
 
 plot "$data_theta_file" using 1:2 with linespoints title "Runtime" lc rgb "blue" pt 7 ps 1.5, \
-     "$data_theta_file" using 1:3 axes x1y2 with linespoints title "Distance Sum Diff" lc rgb "red" pt 7 ps 1.5
+     "$data_theta_file" using 1:3 axes x1y2 with linespoints title "Energy Drift" lc rgb "red" pt 7 ps 1.5
 EOF
         echo "Plot generated: $plot_theta_file"
     fi

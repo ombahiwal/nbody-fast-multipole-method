@@ -61,7 +61,7 @@ public:
      * @param position Position of the body
      * @return Octant index (0-7)
      */
-    int getOctant(const Position& position);
+    int getOctant(const Position& position, int bodyIndex = -1) const;
 
     /**
      * @brief Creates a child node in the specified octant.

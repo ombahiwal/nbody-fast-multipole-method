@@ -3,6 +3,23 @@
 #include <iostream>
 #include <cstdlib>
 #include <omp.h>
+#include <cmath>
+#include <cstdint>
+
+namespace {
+constexpr double MIN_NODE_SIZE = 1e-15;            // Minimum practical node size (AU)
+constexpr double TIE_BREAK_EPS = MIN_NODE_SIZE;    // Used to break octant ties deterministically
+
+inline double tieBreakValue(int bodyIndex, int axisBit) {
+    if (bodyIndex < 0) {
+        return 0.0;
+    }
+    // Simple integer hash to derive deterministic bits per axis
+    uint32_t hash = static_cast<uint32_t>(bodyIndex) * 0x9E3779B1u + 0x27d4eb2du;
+    bool positive = ((hash >> axisBit) & 1u) != 0u;
+    return positive ? TIE_BREAK_EPS : -TIE_BREAK_EPS;
+}
+}  // namespace
 
 /**
  * @brief Constructor for OctreeNode.
@@ -45,26 +62,8 @@ void OctreeNode::insertBody(int newBodyIndex, const std::vector<double>& masses,
     const Position& newBodyPos = positions[newBodyIndex];
     double newBodyMass = masses[newBodyIndex];
 
-    // Safety check: prevent infinite subdivision if node size becomes too small
-    // This prevents stack overflow when bodies are extremely close together
-    const double MIN_NODE_SIZE = 1e-15; // Minimum node size in AU (machine precision limit)
-    if (size < MIN_NODE_SIZE) {
-        // If node is too small, just store the body here to prevent infinite recursion
-        if (bodyIndex == -1) {
-            bodyIndex = newBodyIndex;
-            mass = newBodyMass;
-            comX = newBodyPos.x;
-            comY = newBodyPos.y;
-            comZ = newBodyPos.z;
-        } else {
-            // Multiple bodies in same tiny node - just update center of mass
-            double totalMass = mass + newBodyMass;
-            comX = (comX * mass + newBodyPos.x * newBodyMass) / totalMass;
-            comY = (comY * mass + newBodyPos.y * newBodyMass) / totalMass;
-            comZ = (comZ * mass + newBodyPos.z * newBodyMass) / totalMass;
-            mass = totalMass;
-        }
-        return;
+    if (size < 2.0 * MIN_NODE_SIZE) {
+        size = 2.0 * MIN_NODE_SIZE;
     }
 
     if (isLeaf) {
@@ -84,12 +83,12 @@ void OctreeNode::insertBody(int newBodyIndex, const std::vector<double>& masses,
             isLeaf = false;
 
             // Re-insert the existing body
-            int existingOctant = getOctant(existingBodyPos);
+            int existingOctant = getOctant(existingBodyPos, existingBodyIndex);
             createChild(existingOctant, pool);
             children[existingOctant]->insertBody(existingBodyIndex, masses, positions, pool);
 
             // Insert the new body
-            int newOctant = getOctant(newBodyPos);
+            int newOctant = getOctant(newBodyPos, newBodyIndex);
             if (children[newOctant] == nullptr) {
                 createChild(newOctant, pool);
             }
@@ -109,7 +108,7 @@ void OctreeNode::insertBody(int newBodyIndex, const std::vector<double>& masses,
         comZ = (comZ * (mass - newBodyMass) + newBodyMass * newBodyPos.z) / mass;
 
         // Insert the body into the appropriate child
-        int octant = getOctant(newBodyPos);
+        int octant = getOctant(newBodyPos, newBodyIndex);
         if (children[octant] == nullptr) {
             createChild(octant, pool);
         }
@@ -123,11 +122,21 @@ void OctreeNode::insertBody(int newBodyIndex, const std::vector<double>& masses,
  * @param position Position of the body
  * @return Octant index (0-7)
  */
-int OctreeNode::getOctant(const Position& position) {
+int OctreeNode::getOctant(const Position& position, int bodyIndex) const {
+    auto axisDecision = [&](double coord, double center, int axisBit) {
+        double rel = coord - center;
+        if (std::abs(rel) < TIE_BREAK_EPS) {
+            rel = tieBreakValue(bodyIndex, axisBit);
+        }
+        return rel >= 0.0;
+    };
+
     int octant = 0;
-    if (position.x >= xCenter) octant |= 1;
-    if (position.y >= yCenter) octant |= 2;
-    if (position.z >= zCenter) octant |= 4;
+
+    if (axisDecision(position.x, xCenter, 0)) octant |= 1;
+    if (axisDecision(position.y, yCenter, 1)) octant |= 2;
+    if (axisDecision(position.z, zCenter, 2)) octant |= 4;
+
     return octant;
 }
 
@@ -138,8 +147,11 @@ int OctreeNode::getOctant(const Position& position) {
  * @param pool  Optional memory pool for node allocation
  */
 void OctreeNode::createChild(int index, OctreeNodePool* pool) {
-    double offset = size / 4.0;
     double childSize = size / 2.0;
+    if (childSize < MIN_NODE_SIZE) {
+        childSize = MIN_NODE_SIZE;
+    }
+    double offset = childSize / 2.0;
     double childXCenter = xCenter + ((index & 1) ? offset : -offset);
     double childYCenter = yCenter + ((index & 2) ? offset : -offset);
     double childZCenter = zCenter + ((index & 4) ? offset : -offset);

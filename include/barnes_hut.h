@@ -54,27 +54,6 @@ void computeForceOnBody(double mass, const Position& position, Acceleration& acc
 void buildOctree(const std::vector<double>& masses, const std::vector<Position>& positions, OctreeNode*& root, OctreeNodePool* pool = nullptr);
 
 /**
- * @brief Recursively builds the octree nodes.
- *
- * Divides the bodies among child nodes and recursively builds the octree.
- * Uses OpenMP tasks to parallelize the construction up to a certain depth.
- *
- * @param node                 Pointer to the current octree node.
- * @param masses               Vector of masses of the bodies.
- * @param positions            Vector of positions of the bodies.
- * @param bodyIndices          Indices of the bodies to be inserted into this node.
- * @param currentDepth         Current depth in the octree.
- * @param MAX_DEPTH_FOR_TASKS  Maximum depth to create tasks.
- */
-void buildOctreeNode(OctreeNode* node,
-                     const std::vector<double>& masses,
-                     const std::vector<Position>& positions,
-                     const std::vector<int>& bodyIndices,
-                     int currentDepth, 
-                     int MAX_DEPTH_FOR_TASKS,
-                     OctreeNodePool* pool = nullptr);
-
-/**
  * @brief Computes the global kinetic and potential energies of the N-body system.
  *
  * This function calculates the kinetic and potential energies by aggregating
