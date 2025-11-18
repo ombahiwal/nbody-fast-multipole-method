@@ -11,7 +11,7 @@
 # Requirements:
 #   - Must be run from project root directory
 #   - Build directory must exist with compiled executables
-#   - Input file: data/scenario2_{num_bodies}.csv (e.g., scenario2_299981.csv)
+#   - Input file: data/scenario2_{num_bodies}.csv (e.g., scenario2_199981.csv)
 #
 # Output:
 #   - Final state CSV: data/scenario2_save.csv
@@ -95,8 +95,8 @@ if [ -n "$1" ]; then
         exit 1
     fi
 else
-    # Default to scenario2_909981.csv (for 30-minute runtime target)
-    DEFAULT_FILE="data/scenario2_909981.csv"
+    # Default to the latest regenerated catalog (~200k bodies)
+    DEFAULT_FILE="data/scenario2_199981.csv"
     if [ -f "$DEFAULT_FILE" ]; then
         INPUT_FILE="$DEFAULT_FILE"
         echo "Using default input file: $INPUT_FILE"
@@ -114,7 +114,7 @@ else
             ls -1 data/scenario2*.csv 2>/dev/null || echo "  (none found)"
             echo ""
             echo "Please specify input file:"
-            echo "  $0 data/scenario2_909981.csv"
+            echo "  $0 data/scenario2_199981.csv"
             exit 1
         fi
     fi

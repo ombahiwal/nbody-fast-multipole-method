@@ -103,7 +103,7 @@ new_files
 
 # temporary files
 # Note: *.md is not ignored - README.md should be committed
-data/original_data/*
+data/raw/original_data/*
 development/
 benchmark/scenario2_299981__dt_1h_tend_1d_vs_1d_theta_1.05/vs_outputs/*
 benchmark/scenario2_299981__dt_1h_tend_1d_vs_1d_theta_1.05/vs_outputs/*

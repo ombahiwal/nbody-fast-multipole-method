@@ -1,0 +1,110 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+
+<html lang="en">
+
+<head>
+  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+  <title>LCOV - coverage.info - tests/test_acc_sym.cpp</title>
+  <link rel="stylesheet" type="text/css" href="../gcov.css">
+</head>
+
+<body>
+
+          <table width="100%" border=0 cellspacing=0 cellpadding=0>
+            <tr><td class="title">LCOV - code coverage report</td></tr>
+            <tr><td class="ruler"><img src="../glass.png" width=3 height=3 alt=""></td></tr>
+
+            <tr>
+              <td width="100%">
+                <table cellpadding=1 border=0 width="100%">
+          <tr>
+            <td width="10%" class="headerItem">Current view:</td>
+            <td width="10%" class="headerValue"><a href="../index.html" title="Click to go to top-level">top level</a> - <a href="index.html" title="Click to go to directory tests">tests</a> - test_acc_sym.cpp<span style="font-size: 80%;"> (source / <a href="test_acc_sym.cpp.func-c.html" title="Click to go to function table">functions</a>)</span></td>
+            <td width="5%"></td>
+            <td width="5%"></td>
+            <td width="5%" class="headerCovTableHead">Coverage</td>
+            <td width="5%" class="headerCovTableHead" title="Covered + Uncovered code">Total</td>
+            <td width="5%" class="headerCovTableHead" title="Exercised code only">Hit</td>
+          </tr>
+          <tr>
+            <td class="headerItem">Test:</td>
+            <td class="headerValue">coverage.info</td>
+            <td></td>
+            <td class="headerItem">Lines:</td>
+            <td class="headerCovTableEntryHi">100.0&nbsp;%</td>
+            <td class="headerCovTableEntry">20</td>
+            <td class="headerCovTableEntry">20</td>
+          </tr>
+          <tr>
+            <td class="headerItem">Test Date:</td>
+            <td class="headerValue">2025-11-18 00:47:36</td>
+            <td></td>
+            <td class="headerItem">Functions:</td>
+            <td class="headerCovTableEntryMed">85.7&nbsp;%</td>
+            <td class="headerCovTableEntry">7</td>
+            <td class="headerCovTableEntry">6</td>
+          </tr>
+                  <tr><td><img src="../glass.png" width=3 height=3 alt=""></td></tr>
+                </table>
+              </td>
+            </tr>
+
+            <tr><td class="ruler"><img src="../glass.png" width=3 height=3 alt=""></td></tr>
+          </table>
+
+          <table cellpadding=0 cellspacing=0 border=0>
+            <tr>
+              <td><br></td>
+            </tr>
+            <tr>
+              <td>
+<pre class="sourceHeading">            Line data    Source code</pre>
+<pre class="source">
+<span id="L1"><span class="lineNum">       1</span>              : #include &lt;gtest/gtest.h&gt;</span>
+<span id="L2"><span class="lineNum">       2</span>              : #include &quot;barnes_hut.h&quot;</span>
+<span id="L3"><span class="lineNum">       3</span>              : #include &quot;octree.h&quot;</span>
+<span id="L4"><span class="lineNum">       4</span>              : #include &quot;body.h&quot;</span>
+<span id="L5"><span class="lineNum">       5</span>              : #include &lt;vector&gt;</span>
+<span id="L6"><span class="lineNum">       6</span>              : </span>
+<span id="L7"><span class="lineNum">       7</span>              : // Test that computeAccelerations produces symmetric and opposite forces for a two-body system</span>
+<span id="L8"><span class="lineNum">       8</span> <span class="tlaGNC">           3 : TEST(TestAccelerationSymmetry, TwoBodyOppositeForces) {</span></span>
+<span id="L9"><span class="lineNum">       9</span> <span class="tlaGNC">           1 :     double G = 1.0;</span></span>
+<span id="L10"><span class="lineNum">      10</span> <span class="tlaGNC">           1 :     double theta = 0.5;</span></span>
+<span id="L11"><span class="lineNum">      11</span> <span class="tlaGNC">           1 :     double soft = 0.0;</span></span>
+<span id="L12"><span class="lineNum">      12</span>              : </span>
+<span id="L13"><span class="lineNum">      13</span>              :     // Two bodies of equal mass</span>
+<span id="L14"><span class="lineNum">      14</span> <span class="tlaGNC">           1 :     std::vector&lt;double&gt; masses = {1.0, 1.0};</span></span>
+<span id="L15"><span class="lineNum">      15</span> <span class="tlaGNC">           1 :     std::vector&lt;Position&gt; pos = {{0,0,0}, {1,0,0}};</span></span>
+<span id="L16"><span class="lineNum">      16</span> <span class="tlaGNC">           1 :     std::vector&lt;double&gt; local_masses = masses;</span></span>
+<span id="L17"><span class="lineNum">      17</span> <span class="tlaGNC">           1 :     std::vector&lt;Position&gt; local_pos = pos;</span></span>
+<span id="L18"><span class="lineNum">      18</span> <span class="tlaGNC">           1 :     std::vector&lt;Acceleration&gt; acc(2);</span></span>
+<span id="L19"><span class="lineNum">      19</span>              : </span>
+<span id="L20"><span class="lineNum">      20</span> <span class="tlaGNC">           1 :     OctreeNode* octree_root = nullptr;</span></span>
+<span id="L21"><span class="lineNum">      21</span> <span class="tlaGNC">           1 :     computeAccelerations(masses, pos, local_masses, local_pos, acc, G, theta, soft, octree_root);</span></span>
+<span id="L22"><span class="lineNum">      22</span> <span class="tlaGNC">           1 :     if (octree_root) {</span></span>
+<span id="L23"><span class="lineNum">      23</span> <span class="tlaGNC">           1 :         octree_root-&gt;clear();</span></span>
+<span id="L24"><span class="lineNum">      24</span> <span class="tlaGNC">           1 :         delete octree_root;</span></span>
+<span id="L25"><span class="lineNum">      25</span> <span class="tlaGNC">           1 :     }</span></span>
+<span id="L26"><span class="lineNum">      26</span>              : </span>
+<span id="L27"><span class="lineNum">      27</span>              :     // Forces should be equal in magnitude and opposite in direction</span>
+<span id="L28"><span class="lineNum">      28</span> <span class="tlaGNC">           1 :     EXPECT_NEAR(acc[0].ax, -acc[1].ax, 1e-12);</span></span>
+<span id="L29"><span class="lineNum">      29</span> <span class="tlaGNC">           1 :     EXPECT_NEAR(acc[0].ay, -acc[1].ay, 1e-12);</span></span>
+<span id="L30"><span class="lineNum">      30</span> <span class="tlaGNC">           1 :     EXPECT_NEAR(acc[0].az, -acc[1].az, 1e-12);</span></span>
+<span id="L31"><span class="lineNum">      31</span>              : </span>
+<span id="L32"><span class="lineNum">      32</span>              :     // Magnitude should match G*m1*m2/r^2 = 1/1^2 = 1 along x</span>
+<span id="L33"><span class="lineNum">      33</span> <span class="tlaGNC">           1 :     EXPECT_NEAR(std::abs(acc[0].ax), G * 1.0 * 1.0 / (1.0 * 1.0), 1e-12);</span></span>
+<span id="L34"><span class="lineNum">      34</span> <span class="tlaGNC">           1 : }</span></span>
+        </pre>
+              </td>
+            </tr>
+          </table>
+          <br>
+
+          <table width="100%" border=0 cellspacing=0 cellpadding=0>
+            <tr><td class="ruler"><img src="../glass.png" width=3 height=3 alt=""></td></tr>
+            <tr><td class="versionInfo">Generated by: <a href="https://github.com//linux-test-project/lcov" target="_parent">LCOV version 2.2-1</a></td></tr>
+          </table>
+          <br>
+
+</body>
+</html>
