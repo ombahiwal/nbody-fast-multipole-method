@@ -331,7 +331,8 @@ for threads in "${thread_counts[@]}"; do
     speedup="na"
     efficiency="na"
     if [ -n "$threads_base_time" ] && [ "$threads_base_time" != "na" ] && [ "$total_time" != "na" ]; then
-        speedup=$(python3 - "$threads_base_time" "$total_time" <<'PY' 2>/dev/null) || speedup="na"
+        if ! speedup=$(
+python3 - "$threads_base_time" "$total_time" <<'PY' 2>/dev/null
 import sys
 try:
     base = float(sys.argv[1])
@@ -342,8 +343,12 @@ try:
 except Exception:
     raise SystemExit(1)
 PY
+        ); then
+            speedup="na"
+        fi
         if [ "$speedup" != "na" ]; then
-            efficiency=$(python3 - "$speedup" "$threads" <<'PY' 2>/dev/null) || efficiency="na"
+            if ! efficiency=$(
+python3 - "$speedup" "$threads" <<'PY' 2>/dev/null
 import sys
 try:
     speedup = float(sys.argv[1])
@@ -354,6 +359,9 @@ try:
 except Exception:
     raise SystemExit(1)
 PY
+            ); then
+                efficiency="na"
+            fi
         fi
     fi
     echo "$fixed_nodes $threads $total_time $speedup $efficiency" >> "$data_threads_file"
@@ -374,7 +382,8 @@ for nodes in "${node_counts[@]}"; do
     speedup="na"
     efficiency="na"
     if [ -n "$nodes_base_time" ] && [ "$nodes_base_time" != "na" ] && [ "$total_time" != "na" ]; then
-        speedup=$(python3 - "$nodes_base_time" "$total_time" <<'PY' 2>/dev/null) || speedup="na"
+        if ! speedup=$(
+python3 - "$nodes_base_time" "$total_time" <<'PY' 2>/dev/null
 import sys
 try:
     base = float(sys.argv[1])
@@ -385,8 +394,12 @@ try:
 except Exception:
     raise SystemExit(1)
 PY
+        ); then
+            speedup="na"
+        fi
         if [ "$speedup" != "na" ]; then
-            efficiency=$(python3 - "$speedup" "$nodes" <<'PY' 2>/dev/null) || efficiency="na"
+            if ! efficiency=$(
+python3 - "$speedup" "$nodes" <<'PY' 2>/dev/null
 import sys
 try:
     speedup = float(sys.argv[1])
@@ -397,6 +410,9 @@ try:
 except Exception:
     raise SystemExit(1)
 PY
+            ); then
+                efficiency="na"
+            fi
         fi
     fi
     echo "$fixed_threads $nodes $total_time $speedup $efficiency" >> "$data_nodes_file"
@@ -487,7 +503,8 @@ for current_theta in "${sorted_theta_values[@]}"; do
     # Compute relative error vs reference theta (slides requirement)
     # Relative error = current_drift / reference_drift
     if [ "$energy_drift" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
-        relative_error=$(python3 - "$energy_drift" "$energy_drift_ref" <<'PY' 2>/dev/null) || relative_error="na"
+        if ! relative_error=$(
+python3 - "$energy_drift" "$energy_drift_ref" <<'PY' 2>/dev/null
 import sys
 try:
     current = float(sys.argv[1])
@@ -498,6 +515,9 @@ try:
 except Exception:
     raise SystemExit(1)
 PY
+        ); then
+            relative_error="na"
+        fi
     else
         relative_error="na"
     fi
