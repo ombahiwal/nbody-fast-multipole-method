@@ -26,7 +26,7 @@ set -x
 #   sbatch benchmark/benchmark.sh [input_file] [dt] [t_end] [vs] [theta]
 #
 # Defaults:
-#   input_file: data/scenario2_199981.csv
+#   input_file: data/scenario2_300000.csv
 #   dt: 1h
 #   t_end: 1d
 #   vs: 1d
@@ -62,7 +62,7 @@ if [ ! -f "CMakeLists.txt" ]; then
 fi
 
 # Default Parameters
-file=${1:-"data/scenario2_199981.csv"}
+file=${1:-"data/scenario2_300000.csv"}
 dt=${2:-"1h"}
 t_end=${3:-"1d"}
 vs=${4:-"1d"}
@@ -116,15 +116,15 @@ reference_state_file="$benchmark_dir/${scenario_base}_theta_reference.csv"
 
 # Initialize data files with headers
 echo "bodies nodes threads total_time" > "$data_bodies_file"
-echo "nodes threads total_time" > "$data_threads_file"
-echo "threads nodes total_time" > "$data_nodes_file"
+echo "nodes threads total_time speedup efficiency" > "$data_threads_file"
+echo "threads nodes total_time speedup efficiency" > "$data_nodes_file"
 echo "theta runtime distance_error energy_drift relative_energy_error" > "$data_theta_file"
 
 # Parameter Ranges
-body_counts=(1000 10000 50000 100000 300000 910000)
+body_counts=(1000 10000 50000 100000 200000 300000)
 node_counts=(1 2 3 4)
-thread_counts=(2 8 16 32 48)
-theta_values=(0.1 0.5 1.05 1.2 1.5 2.0)
+thread_counts=(2 4 8 12 16 24)
+theta_values=(0.1 0.5 0.7 0.9 1.05 1.2 1.4 1.5 2.0)
 
 # Check if we're on cluster (SLURM) or local
 if [ -n "$SLURM_JOB_ID" ]; then
@@ -306,7 +306,7 @@ if [[ "$file" =~ scenario2_([0-9]+)\.csv ]]; then
     fixed_bodies=${BASH_REMATCH[1]}
     echo "Auto-detected body count from filename: $fixed_bodies"
 else
-    fixed_bodies=910000  # Default for new dataset
+    fixed_bodies=300000  # Default for new dataset
 fi
 
 echo "Starting Phase 1: Runtime vs. Number of Bodies"
@@ -321,10 +321,42 @@ echo "Phase 1 completed."
 # Phase 2: Runtime vs. OpenMP Threads
 # =======================
 echo "Starting Phase 2: Runtime vs. OpenMP Threads"
+threads_base_time=""
 for threads in "${thread_counts[@]}"; do
     metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$threads" "$fixed_theta")
     total_time=$(echo "$metrics" | awk '{print $2}')
-    echo "$fixed_nodes $threads $total_time" >> "$data_threads_file"
+    if [ -z "$threads_base_time" ] && [ "$total_time" != "na" ]; then
+        threads_base_time="$total_time"
+    fi
+    speedup="na"
+    efficiency="na"
+    if [ -n "$threads_base_time" ] && [ "$threads_base_time" != "na" ] && [ "$total_time" != "na" ]; then
+        speedup=$(python3 - "$threads_base_time" "$total_time" <<'PY' 2>/dev/null) || speedup="na"
+import sys
+try:
+    base = float(sys.argv[1])
+    current = float(sys.argv[2])
+    if current == 0.0:
+        raise ZeroDivisionError
+    print(f"{base / current:.6f}")
+except Exception:
+    raise SystemExit(1)
+PY
+        if [ "$speedup" != "na" ]; then
+            efficiency=$(python3 - "$speedup" "$threads" <<'PY' 2>/dev/null) || efficiency="na"
+import sys
+try:
+    speedup = float(sys.argv[1])
+    threads = float(sys.argv[2])
+    if threads == 0.0:
+        raise ZeroDivisionError
+    print(f"{(speedup / threads) * 100.0:.6f}")
+except Exception:
+    raise SystemExit(1)
+PY
+        fi
+    fi
+    echo "$fixed_nodes $threads $total_time $speedup $efficiency" >> "$data_threads_file"
 done
 echo "Phase 2 completed."
 
@@ -332,10 +364,42 @@ echo "Phase 2 completed."
 # Phase 3: Runtime vs. MPI Nodes
 # =======================
 echo "Starting Phase 3: Runtime vs. MPI Nodes"
+nodes_base_time=""
 for nodes in "${node_counts[@]}"; do
     metrics=$(run_simulation "$fixed_bodies" "$nodes" "$fixed_threads" "$fixed_theta")
     total_time=$(echo "$metrics" | awk '{print $2}')
-    echo "$fixed_threads $nodes $total_time" >> "$data_nodes_file"
+    if [ -z "$nodes_base_time" ] && [ "$total_time" != "na" ]; then
+        nodes_base_time="$total_time"
+    fi
+    speedup="na"
+    efficiency="na"
+    if [ -n "$nodes_base_time" ] && [ "$nodes_base_time" != "na" ] && [ "$total_time" != "na" ]; then
+        speedup=$(python3 - "$nodes_base_time" "$total_time" <<'PY' 2>/dev/null) || speedup="na"
+import sys
+try:
+    base = float(sys.argv[1])
+    current = float(sys.argv[2])
+    if current == 0.0:
+        raise ZeroDivisionError
+    print(f"{base / current:.6f}")
+except Exception:
+    raise SystemExit(1)
+PY
+        if [ "$speedup" != "na" ]; then
+            efficiency=$(python3 - "$speedup" "$nodes" <<'PY' 2>/dev/null) || efficiency="na"
+import sys
+try:
+    speedup = float(sys.argv[1])
+    nodes = float(sys.argv[2])
+    if nodes == 0.0:
+        raise ZeroDivisionError
+    print(f"{(speedup / nodes) * 100.0:.6f}")
+except Exception:
+    raise SystemExit(1)
+PY
+        fi
+    fi
+    echo "$fixed_threads $nodes $total_time $speedup $efficiency" >> "$data_nodes_file"
 done
 echo "Phase 3 completed."
 
@@ -422,8 +486,18 @@ for current_theta in "${sorted_theta_values[@]}"; do
 
     # Compute relative error vs reference theta (slides requirement)
     # Relative error = current_drift / reference_drift
-    if [ "$energy_drift" != "na" ] && [ "$energy_drift_ref" != "na" ] && (( $(echo "$energy_drift_ref > 0" | bc -l) )); then
-        relative_error=$(echo "scale=6; $energy_drift / $energy_drift_ref" | bc -l)
+    if [ "$energy_drift" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
+        relative_error=$(python3 - "$energy_drift" "$energy_drift_ref" <<'PY' 2>/dev/null) || relative_error="na"
+import sys
+try:
+    current = float(sys.argv[1])
+    reference = float(sys.argv[2])
+    if reference == 0.0:
+        raise ZeroDivisionError
+    print(f"{current / reference:.6f}")
+except Exception:
+    raise SystemExit(1)
+PY
     else
         relative_error="na"
     fi
@@ -507,13 +581,17 @@ if [ -f "$data_threads_file" ] && [ $(wc -l < "$data_threads_file") -gt 1 ]; the
         gnuplot <<EOF
 set terminal pngcairo size 1200,800 enhanced font "Arial,12"
 set output "$plot_threads_file"
-set title "Runtime vs. OpenMP Threads\n(MPI Nodes: $fixed_nodes, Bodies: $fixed_bodies, θ: $fixed_theta)"
+set title "Speedup & Efficiency vs. OpenMP Threads\n(MPI Nodes: $fixed_nodes, Bodies: $fixed_bodies, θ: $fixed_theta)"
 set xlabel "OpenMP Threads"
-set ylabel "Total Time (s)"
+set ylabel "Speedup"
+set y2label "Efficiency (%)"
 set grid
-set key top right
+set key outside
+set ytics nomirror
+set y2tics
 
-plot "$data_threads_file" using 2:3 with linespoints title "Runtime" lc rgb "green" pt 7 ps 1.5
+plot "$data_threads_file" using 2:4 with linespoints title "Speedup" lc rgb "blue" pt 7 ps 1.5, \
+     "$data_threads_file" using 2:5 axes x1y2 with linespoints title "Efficiency (%)" lc rgb "red" pt 7 ps 1.5
 EOF
         echo "Plot generated: $plot_threads_file"
     fi
@@ -529,13 +607,17 @@ if [ -f "$data_nodes_file" ] && [ $(wc -l < "$data_nodes_file") -gt 1 ]; then
         gnuplot <<EOF
 set terminal pngcairo size 1200,800 enhanced font "Arial,12"
 set output "$plot_nodes_file"
-set title "Runtime vs. MPI Nodes\n(OpenMP Threads: $fixed_threads, Bodies: $fixed_bodies, θ: $fixed_theta)"
+set title "Speedup & Efficiency vs. MPI Nodes\n(OpenMP Threads: $fixed_threads, Bodies: $fixed_bodies, θ: $fixed_theta)"
 set xlabel "MPI Nodes"
-set ylabel "Total Time (s)"
+set ylabel "Speedup"
+set y2label "Efficiency (%)"
 set grid
-set key top right
+set key outside
+set ytics nomirror
+set y2tics
 
-plot "$data_nodes_file" using 2:3 with linespoints title "Runtime" lc rgb "red" pt 7 ps 1.5
+plot "$data_nodes_file" using 2:4 with linespoints title "Speedup" lc rgb "blue" pt 7 ps 1.5, \
+     "$data_nodes_file" using 2:5 axes x1y2 with linespoints title "Efficiency (%)" lc rgb "red" pt 7 ps 1.5
 EOF
         echo "Plot generated: $plot_nodes_file"
     fi
@@ -554,14 +636,16 @@ set output "$plot_theta_file"
 set title "Runtime and Energy Drift vs. Theta (θ)\n(Bodies: $fixed_bodies, Nodes: $fixed_nodes, Threads: $fixed_threads)"
 set xlabel "Theta (θ)"
 set ylabel "Runtime (s)"
-set y2label "Energy Drift"
+set y2label "Distance / Energy / Relative Error"
 set grid
 set key outside
 set ytics nomirror
 set y2tics
 
 plot "$data_theta_file" using 1:2 with linespoints title "Runtime" lc rgb "blue" pt 7 ps 1.5, \
-     "$data_theta_file" using 1:3 axes x1y2 with linespoints title "Energy Drift" lc rgb "red" pt 7 ps 1.5
+     "$data_theta_file" using 1:3 axes x1y2 with linespoints title "Distance Error" lc rgb "purple" pt 7 ps 1.5, \
+     "$data_theta_file" using 1:4 axes x1y2 with linespoints title "Energy Drift" lc rgb "red" pt 7 ps 1.5, \
+     "$data_theta_file" using 1:5 axes x1y2 with linespoints title "Relative Energy Error" lc rgb "green" pt 7 ps 1.5
 EOF
         echo "Plot generated: $plot_theta_file"
     fi

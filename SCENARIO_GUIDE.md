@@ -7,7 +7,7 @@ that the teaching team (and future us) can regenerate `scenario1.csv` and
 
 ## 1. Source Data
 
-1. **Planets & Moons** – download the CSV published in ILIAS (`planets_moons.csv`).
+1. **Planets & Moons** – download the CSV published in ILIAS (`planets_and_moons.csv`).
    It already contains the heliocentric orbital elements and the additional rows for
    dwarf planets and major satellites required by the slides.
 2. **Asteroids** – export the desired subset from NASA JPL’s Small-Body Database
@@ -27,7 +27,7 @@ We keep the raw files outside of Git (e.g. `data/raw/planets_moons.csv` and
 2. **Scenario 1 (MBA ≥ 10 km)**:
    ```bash
    ./build/orbital_converter \
-     --planets data/raw/planets_moons.csv \
+     --planets data/raw/planets_and_moons.csv \
      --asteroids data/raw/asteroids_2025-10-10.csv \
      --output data/scenario1.csv \
      --filter-mba \
@@ -39,13 +39,13 @@ We keep the raw files outside of Git (e.g. `data/raw/planets_moons.csv` and
 3. **Scenario 2 (custom body count)**:
    ```bash
    ./build/orbital_converter \
-     --planets data/raw/planets_moons.csv \
-     --asteroids data/raw/asteroids_full.csv \
-     --output data/scenario2_199981.csv \
+     --planets data/raw/planets_and_moons.csv \
+     --asteroids data/raw/original_data/scenario2/sbdb_query_results.csv \
+     --output data/scenario2_300000.csv \
      --exclude-classes TNO,CEN,AST,SAT \
-     --max-bodies 199981
+     --max-bodies 300019
    ```
-   Adjust `--max-bodies` to the target size before committing the generated file.
+   Adjust `--max-bodies` to the target size before committing the generated file. We overshoot the request slightly so that, after removing duplicate moon entries, the merged Scenario 2 catalog contains exactly 300 000 bodies (including the Sun, planets, and moons).
 
 The converter automatically:
 

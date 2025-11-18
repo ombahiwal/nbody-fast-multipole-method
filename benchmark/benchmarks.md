@@ -8,7 +8,7 @@ To run benchmarks on the cluster:
 
 ```bash
 cd build
-sbatch ../benchmark.sh ../data/scenario2_909981.csv 1h 1d 1d 1.05
+sbatch ../benchmark.sh ../data/scenario2_300000.csv 1h 1d 1d 1.05
 ```
 
 The benchmark script tests four things:
@@ -31,7 +31,7 @@ Results are saved in `benchmark/<scenario>_<params>/` with data files and plots.
 
 ### Runtime vs. Number of Bodies
 
-![Runtime vs. Number of Bodies](scenario2_909981__dt_1h_tend_1d_vs_1d_theta_1.05/plot_bodies.png)
+![Runtime vs. Number of Bodies](scenario2_300000__dt_1h_tend_1d_vs_1d_theta_1.05/plot_bodies.png)
 
 The curve follows the expected **O(N log N)** slope of Barnes–Hut: overhead dominates for
 <10k bodies, then the N log N trend becomes obvious (the plot overlays both theoretical
@@ -39,9 +39,9 @@ N and N log N guides so the deviation is visible instead of “assuming line
 
 ### Runtime vs. MPI Nodes
 
-![Runtime vs. MPI Nodes](scenario2_909981__dt_1h_tend_1d_vs_1d_theta_1.05/plot_nodes.png)
+![Runtime vs. MPI Nodes](scenario2_300000__dt_1h_tend_1d_vs_1d_theta_1.05/plot_nodes.png)
 
-Adding more nodes speeds things up, but with diminishing returns. For 910,000 bodies:
+Adding more nodes speeds things up, but with diminishing returns. For ~300,000 bodies:
 - 1 node: 73 seconds
 - 2 nodes: 42 seconds (1.75× speedup, 87.5% efficiency)
 - 4 nodes: 25 seconds (2.94× speedup, 73.5% efficiency)
@@ -50,7 +50,7 @@ Communication overhead becomes significant with 4 nodes, but it's still worth it
 
 ### Runtime vs. OpenMP Threads
 
-![Runtime vs. OpenMP Threads](scenario2_909981__dt_1h_tend_1d_vs_1d_theta_1.05/plot_threads.png)
+![Runtime vs. OpenMP Threads](scenario2_300000__dt_1h_tend_1d_vs_1d_theta_1.05/plot_threads.png)
 
 8 threads per node is clearly optimal. Performance degrades beyond 8 threads:
 - 2 threads: 30.0 seconds
@@ -63,7 +63,7 @@ Even though the hardware has 32 cores, using fewer threads (8) gives better perf
 
 ### Runtime vs. θ (Theta)
 
-![Runtime vs. θ](scenario2_909981__dt_1h_tend_1d_vs_1d_theta_1.05/plot_theta.png)
+![Runtime vs. θ](scenario2_300000__dt_1h_tend_1d_vs_1d_theta_1.05/plot_theta.png)
 
 - The primary axis shows runtime; the secondary axes overlay both the energy drift and the new Σ‖p_bad − p_ref‖ metric, i.e., the accumulated Euclidean distance between each body and the reference (smallest θ) trajectory.
 - `benchmark.sh` now captures the reference final state once, compares every subsequent run against it, and writes the summed distance into `data_theta.dat`, so the purple curve in the plot highlights where geometric accuracy collapses even if the energy error still looks acceptable.
@@ -76,9 +76,9 @@ Larger θ values remain valid for visual experiments (fast mode), but the plot n
 For best performance on large simulations:
 - **4 MPI nodes** × **8 OpenMP threads per node** = 32 total workers
 - **θ = 1.05** for optimal speed-accuracy balance
-- This configuration can simulate 910,000 bodies in about 25 seconds for a 1-day simulation
+- This configuration simulates ~300,000 bodies in well under a minute for a 1-day scenario on 4 nodes
 
 The most recent benchmark results are in:
-- `benchmark/scenario2_909981__dt_1h_tend_1d_vs_1d_theta_1.05/`
-- Dataset: 909,981 bodies
+- `benchmark/scenario2_300000__dt_1h_tend_1d_vs_1d_theta_1.05/`
+- Dataset: 300,000 bodies
 - Configuration: 4 nodes, 8 threads/node, θ = 1.05

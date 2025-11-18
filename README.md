@@ -32,7 +32,7 @@ This is a gravitational N-body simulation using the **Barnes-Hut algorithm** for
     --filter-mba \
     --exclude-classes TNO,CEN,AST
 
-  # Scenario 2 (capped to ~200k bodies → 199 981 after filtering duplicates)
+  # Scenario 2 (capped to ~300k bodies → 300 000 after filtering duplicates)
   build/orbital_converter \
     --planets  data/raw/planets_and_moons.csv \
     --asteroids data/raw/original_data/scenario2/sbdb_query_results.csv \
@@ -40,7 +40,7 @@ This is a gravitational N-body simulation using the **Barnes-Hut algorithm** for
     --exclude-classes TNO,CEN,AST,SAT \
     --max-bodies 200000
   ```
-  The converter adds the Sun (`STA` class) automatically and renames the Scenario 2 file to `data/scenario2_199981.csv` to reflect the actual body count.
+  The converter adds the Sun (`STA` class) automatically and renames the Scenario 2 file to `data/scenario2_300000.csv` after duplicate filtering so the body count in the filename matches reality.
 - After conversion run `ctest -R test_reference_positions`. The test compares the
   ephemeris of Sun, Earth, Jupiter, and Saturn against the slide reference so we can
   no longer “accidentally” ship a Jupiter that starts in the wrong orbit.
@@ -115,26 +115,26 @@ srun --exclusive -N 4 ./simulate --file ../data/scenario1.csv --dt 1h --t_end 12
 
 ### Scenario 2
 
-**Maximum Bodies Simulation** (~199 981 bodies in the current catalog; regenerate with a higher `--max-bodies` if you need more)
+**Maximum Bodies Simulation** (~300 000 bodies in the current catalog; regenerate with a higher `--max-bodies` if you need more)
 
 Use the provided script:
 ```bash
 ./run_scenario2.sh [data/scenario2_<num_bodies>.csv]
 ```
 
-The script defaults to `scenario2_199981.csv` (auto-detected if multiple files exist). Pass a different file path if you regenerate the catalog with a new body count.
+The script defaults to `scenario2_300000.csv` (auto-detected if multiple files exist). Pass a different file path if you regenerate the catalog with a new body count.
 
 Or manually:
 ```bash
 cd build
-srun --exclusive -N 4 ./simulate --file ../data/scenario2_199981.csv --dt 1h --t_end 1y --vs 7d --vs_dir sim_s2 --theta 1.05
+srun --exclusive -N 4 ./simulate --file ../data/scenario2_300000.csv --dt 1h --t_end 1y --vs 7d --vs_dir sim_s2 --theta 1.05
 ```
 
 **Performance**: Runtime depends on configuration and number of bodies. See benchmark documentation for details.
 
 **Output**:
 - Final state: `data/scenario2_save.csv`
-- Visualization: `build/sim_s2/sim_scenario2_199981_dt1h_tend1y_vs7d_bodies199981.pvd`
+- Visualization: `build/sim_s2/sim_scenario2_300000_dt1h_tend1y_vs7d_bodies300000.pvd`
 
 
 ## Performance Analysis and Benchmarks
@@ -153,7 +153,7 @@ The [LCOV code coverage report](/coverage.info.pdf) is saved as a pdf
   energy drift, and the raw `SUMMED_DIST` vector that the slides require for θ sweeps.
 - `benchmark/plot_enhanced.py` produces 1200×800 PNGs and renders θ ≤ 0.6 in a zoomed
   inset so the interesting region remains readable.
-- Example cluster run: `sbatch benchmark.sh data/scenario2_199981.csv 1h 1d 1d 1.05`.
+- Example cluster run: `sbatch benchmark.sh data/scenario2_300000.csv 1h 1d 1d 1.05`.
 - Optional: set `THETA_DIFF_SAMPLE=200000` to limit the distance calculation to the
   first N bodies when experimenting with >1 M asteroids.
 
@@ -177,7 +177,7 @@ implementation/
 ├── development/               # Internal notes (action plans, analyses, change logs, etc.)
 ├── data/                      # Input and output CSV files
 │   ├── scenario1.csv         # Scenario 1 input (18 983 bodies, regenerated Nov 2025)
-│   ├── scenario2_<N>.csv     # Scenario 2 inputs (e.g., scenario2_199981.csv)
+│   ├── scenario2_<N>.csv     # Scenario 2 inputs (e.g., scenario2_300000.csv)
 ├── src/                       # Source code
 ├── include/                   # Header files
 ├── tests/                     # Unit tests
