@@ -119,7 +119,7 @@ inline bool TestRegistry::MatchesFilter(const std::string& filter,
         size_t end = filter.find(':', start);
         std::string token = filter.substr(start, end == std::string::npos ? std::string::npos : end - start);
         // Simple wildcard match supporting '*' anywhere.
-        size_t pos = 0, match_pos = 0;
+        size_t match_pos = 0;
         bool ok = true;
         for (size_t i = 0; i < token.size() && ok; ++i) {
             if (token[i] == '*') {
