@@ -80,6 +80,20 @@ if [ ! -f "$file" ]; then
     exit 1
 fi
 
+# Determine scenario save path (matches simulate's output naming)
+input_dir="$(dirname "$file")"
+input_filename="$(basename "$file")"
+input_stem="${input_filename%.*}"
+if [[ "$input_stem" == scenario1* ]]; then
+    scenario_base="scenario1"
+elif [[ "$input_stem" == scenario2* ]]; then
+    scenario_base="scenario2"
+else
+    scenario_base="$input_stem"
+fi
+scenario_save_path="$input_dir/${scenario_base}_save.csv"
+
+
 # Setup Benchmark Directory (absolute paths)
 sanitized_file=$(basename "$file" .csv | tr -c 'A-Za-z0-9' '_')
 timestamp=$(date +%Y%m%d_%H%M%S)
@@ -98,12 +112,13 @@ plot_nodes_file="$benchmark_dir/plot_nodes.png"
 
 data_theta_file="$benchmark_dir/data_theta.dat"
 plot_theta_file="$benchmark_dir/plot_theta.png"
+reference_state_file="$benchmark_dir/${scenario_base}_theta_reference.csv"
 
 # Initialize data files with headers
 echo "bodies nodes threads total_time" > "$data_bodies_file"
 echo "nodes threads total_time" > "$data_threads_file"
 echo "threads nodes total_time" > "$data_nodes_file"
-echo "theta runtime energy_drift relative_energy_error" > "$data_theta_file"
+echo "theta runtime distance_error energy_drift relative_energy_error" > "$data_theta_file"
 
 # Parameter Ranges
 body_counts=(1000 10000 50000 100000 300000 910000)
@@ -209,6 +224,77 @@ run_simulation() {
     echo "$simulation_time $total_time $initial_energy $final_energy $energy_drift"
 }
 
+compute_distance_error() {
+    local reference_file=$1
+    local current_file=$2
+
+    if [ ! -f "$reference_file" ]; then
+        echo "Error: Reference state file not found: $reference_file" >&2
+        exit 1
+    fi
+
+    if [ ! -f "$current_file" ]; then
+        echo "Error: Current state file not found: $current_file" >&2
+        exit 1
+    fi
+
+    python3 - "$reference_file" "$current_file" <<'PY'
+import csv
+import math
+import sys
+
+ref_path, current_path = sys.argv[1:3]
+
+required_columns = {"name", "x", "y", "z"}
+
+def load(path):
+    data = {}
+    with open(path, newline='') as handle:
+        reader = csv.DictReader(handle)
+        if reader.fieldnames is None:
+            raise SystemExit(f"Error: File {path} has no header.")
+        missing_cols = required_columns - set(reader.fieldnames)
+        if missing_cols:
+            raise SystemExit(f"Error: File {path} missing columns: {', '.join(sorted(missing_cols))}")
+        for row in reader:
+            name = row["name"]
+            data[name] = (
+                float(row["x"]),
+                float(row["y"]),
+                float(row["z"]),
+            )
+    return data
+
+reference = load(ref_path)
+current = load(current_path)
+
+missing_in_ref = sorted(name for name in current.keys() if name not in reference)
+missing_in_current = sorted(name for name in reference.keys() if name not in current)
+
+if missing_in_ref:
+    raise SystemExit(
+        f"Error: {len(missing_in_ref)} bodies present in current state but missing in reference. "
+        f"Examples: {', '.join(missing_in_ref[:5])}"
+    )
+
+if missing_in_current:
+    raise SystemExit(
+        f"Error: {len(missing_in_current)} bodies present in reference but missing in current state. "
+        f"Examples: {', '.join(missing_in_current[:5])}"
+    )
+
+total_distance = 0.0
+for name, (cx, cy, cz) in current.items():
+    rx, ry, rz = reference[name]
+    dx = cx - rx
+    dy = cy - ry
+    dz = cz - rz
+    total_distance += math.sqrt(dx * dx + dy * dy + dz * dz)
+
+print(f"{total_distance:.15e}")
+PY
+}
+
 # =======================
 # Phase 1: Runtime vs. Number of Bodies
 # =======================
@@ -308,8 +394,16 @@ fi
 
 echo "Reference run completed: Theta=$reference_theta, TOTAL_TIME=$total_time_ref, ENERGY_DRIFT=$energy_drift_ref"
 
+if [ ! -f "$scenario_save_path" ]; then
+    echo "Error: Expected final state file not found after reference run: $scenario_save_path" >&2
+    exit 1
+fi
+cp "$scenario_save_path" "$reference_state_file"
+echo "Reference final state captured at $reference_state_file"
+
 # Record reference metrics with baseline errors (relative error = 1.0 for baseline)
-echo "$reference_theta $total_time_ref $energy_drift_ref 1.0" >> "$data_theta_file"
+distance_error_ref="0.0"
+echo "$reference_theta $total_time_ref $distance_error_ref $energy_drift_ref 1.0" >> "$data_theta_file"
 
 # Run simulations for other thetas (skip the reference theta since we already ran it)
 for current_theta in "${sorted_theta_values[@]}"; do
@@ -338,10 +432,16 @@ for current_theta in "${sorted_theta_values[@]}"; do
         relative_error="na"
     fi
 
-    echo "Theta: $current_theta, TOTAL_TIME: $total_time, Energy Drift: $energy_drift, Relative Error: $relative_error"
+    if [ ! -f "$scenario_save_path" ]; then
+        echo "Error: Expected final state file not found after theta=$current_theta run: $scenario_save_path" >&2
+        exit 1
+    fi
+    distance_error=$(compute_distance_error "$reference_state_file" "$scenario_save_path")
+
+    echo "Theta: $current_theta, TOTAL_TIME: $total_time, Distance Error: $distance_error, Energy Drift: $energy_drift, Relative Error: $relative_error"
 
     # Record the metrics
-    echo "$current_theta $total_time $energy_drift $relative_error" >> "$data_theta_file"
+    echo "$current_theta $total_time $distance_error $energy_drift $relative_error" >> "$data_theta_file"
 done
 
 echo "Phase 4 completed."

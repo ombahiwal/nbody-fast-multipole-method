@@ -65,9 +65,9 @@ Even though the hardware has 32 cores, using fewer threads (8) gives better perf
 
 ![Runtime vs. θ](scenario2_909981__dt_1h_tend_1d_vs_1d_theta_1.05/plot_theta.png)
 
-- The primary axis shows runtime, the secondary axis tracks the measured energy drift so we can see where accuracy degrades.
-- The raw `SUMMED_DIST` vector that the slides require is printed directly by `simulate` for every run; we no longer aggregate Σ‖p_bad − p_ref‖ so the numbers can be interpreted literally.
-- θ = 1.05 still offers the best trade-off: the runtime is within 10 % of θ = 1.2 while the energy drift stays within a factor of ~2 of the reference θ.
+- The primary axis shows runtime; the secondary axes overlay both the energy drift and the new Σ‖p_bad − p_ref‖ metric, i.e., the accumulated Euclidean distance between each body and the reference (smallest θ) trajectory.
+- `benchmark.sh` now captures the reference final state once, compares every subsequent run against it, and writes the summed distance into `data_theta.dat`, so the purple curve in the plot highlights where geometric accuracy collapses even if the energy error still looks acceptable.
+- θ = 1.05 still offers the best trade-off: runtime is within 10 % of θ = 1.2 while both the energy drift and the positional deviation stay within a factor of ~2 of the reference θ.
 
 Larger θ values remain valid for visual experiments (fast mode), but the plot now makes it clear how quickly the physical error grows beyond θ ≈ 1.5.
 

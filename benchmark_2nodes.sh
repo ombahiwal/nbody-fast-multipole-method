@@ -54,6 +54,19 @@ if [ ! -f "$file" ]; then
     exit 1
 fi
 
+# Determine scenario save path (matches simulate's output naming)
+input_dir="$(dirname "$file")"
+input_filename="$(basename "$file")"
+input_stem="${input_filename%.*}"
+if [[ "$input_stem" == scenario1* ]]; then
+    scenario_base="scenario1"
+elif [[ "$input_stem" == scenario2* ]]; then
+    scenario_base="scenario2"
+else
+    scenario_base="$input_stem"
+fi
+scenario_save_path="$input_dir/${scenario_base}_save.csv"
+
 sanitized_file=$(basename "$file" .csv | tr -c 'A-Za-z0-9' '_')
 timestamp=$(date +%Y%m%d_%H%M%S)
 benchmark_dir="$PROJECT_ROOT/benchmark/${sanitized_file}_2nodes_dt_${dt}_tend_${t_end}_vs_${vs}_theta_${theta}_$timestamp"
@@ -70,11 +83,12 @@ plot_nodes_file="$benchmark_dir/plot_nodes.png"
 
 data_theta_file="$benchmark_dir/data_theta.dat"
 plot_theta_file="$benchmark_dir/plot_theta.png"
+reference_state_file="$benchmark_dir/${scenario_base}_theta_reference.csv"
 
 echo "bodies nodes threads total_time" > "$data_bodies_file"
 echo "nodes threads total_time" > "$data_threads_file"
 echo "threads nodes total_time" > "$data_nodes_file"
-echo "theta runtime energy_drift relative_energy_error" > "$data_theta_file"
+echo "theta runtime distance_error energy_drift relative_energy_error" > "$data_theta_file"
 
 body_counts=(1000 10000 50000 100000 150000 199981)
 node_counts=(1 2)
@@ -150,6 +164,77 @@ run_simulation() {
     echo "$simulation_time $total_time $initial_energy $final_energy $energy_drift"
 }
 
+compute_distance_error() {
+    local reference_file=$1
+    local current_file=$2
+
+    if [ ! -f "$reference_file" ]; then
+        echo "Error: Reference state file not found: $reference_file" >&2
+        exit 1
+    fi
+
+    if [ ! -f "$current_file" ]; then
+        echo "Error: Current state file not found: $current_file" >&2
+        exit 1
+    fi
+
+    python3 - "$reference_file" "$current_file" <<'PY'
+import csv
+import math
+import sys
+
+ref_path, current_path = sys.argv[1:3]
+
+required_columns = {"name", "x", "y", "z"}
+
+def load(path):
+    data = {}
+    with open(path, newline='') as handle:
+        reader = csv.DictReader(handle)
+        if reader.fieldnames is None:
+            raise SystemExit(f"Error: File {path} has no header.")
+        missing_cols = required_columns - set(reader.fieldnames)
+        if missing_cols:
+            raise SystemExit(f"Error: File {path} missing columns: {', '.join(sorted(missing_cols))}")
+        for row in reader:
+            name = row["name"]
+            data[name] = (
+                float(row["x"]),
+                float(row["y"]),
+                float(row["z"]),
+            )
+    return data
+
+reference = load(ref_path)
+current = load(current_path)
+
+missing_in_ref = sorted(name for name in current.keys() if name not in reference)
+missing_in_current = sorted(name for name in reference.keys() if name not in current)
+
+if missing_in_ref:
+    raise SystemExit(
+        f"Error: {len(missing_in_ref)} bodies present in current state but missing in reference. "
+        f"Examples: {', '.join(missing_in_ref[:5])}"
+    )
+
+if missing_in_current:
+    raise SystemExit(
+        f"Error: {len(missing_in_current)} bodies present in reference but missing in current state. "
+        f"Examples: {', '.join(missing_in_current[:5])}"
+    )
+
+total_distance = 0.0
+for name, (cx, cy, cz) in current.items():
+    rx, ry, rz = reference[name]
+    dx = cx - rx
+    dy = cy - ry
+    dz = cz - rz
+    total_distance += math.sqrt(dx * dx + dy * dy + dz * dz)
+
+print(f"{total_distance:.15e}")
+PY
+}
+
 fixed_nodes=2
 fixed_threads=8
 fixed_theta=1.05
@@ -205,7 +290,14 @@ if [ "$reference_found" = false ]; then
     exit 1
 fi
 
-echo "$reference_theta $total_time_ref $energy_drift_ref 1.0" >> "$data_theta_file"
+if [ ! -f "$scenario_save_path" ]; then
+    echo "Error: Expected final state file not found after reference run: $scenario_save_path" >&2
+    exit 1
+fi
+cp "$scenario_save_path" "$reference_state_file"
+distance_error_ref="0.0"
+echo "$reference_theta $total_time_ref $distance_error_ref $energy_drift_ref 1.0" >> "$data_theta_file"
+
 for current_theta in "${sorted_theta_values[@]}"; do
     if [ "$current_theta" = "$reference_theta" ]; then
         continue
@@ -213,13 +305,18 @@ for current_theta in "${sorted_theta_values[@]}"; do
     metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$current_theta")
     total_time=$(echo "$metrics" | awk '{print $2}')
     energy_drift=$(echo "$metrics" | awk '{print $5}')
+    if [ ! -f "$scenario_save_path" ]; then
+        echo "Error: Expected final state file not found after theta=$current_theta run: $scenario_save_path" >&2
+        exit 1
+    fi
+    distance_error=$(compute_distance_error "$reference_state_file" "$scenario_save_path")
     if [ "$energy_drift" != "na" ] && [ "$energy_drift_ref" != "na" ] && \
        (( $(echo "$energy_drift_ref > 0" | bc -l) )); then
         relative_error=$(echo "scale=6; $energy_drift / $energy_drift_ref" | bc -l)
     else
         relative_error="na"
     fi
-    echo "$current_theta $total_time $energy_drift $relative_error" >> "$data_theta_file"
+    echo "$current_theta $total_time $distance_error $energy_drift $relative_error" >> "$data_theta_file"
 done
 
 echo "Generating plots..."
@@ -277,13 +374,14 @@ set output "$plot_theta_file"
 set title "Runtime and Energy Drift vs. Theta (2 nodes)"
 set xlabel "Theta (θ)"
 set ylabel "Runtime (s)"
-set y2label "Energy Drift"
+set y2label "Energy Drift / Distance Error"
 set grid
 set key outside
 set ytics nomirror
 set y2tics
 plot "$data_theta_file" using 1:2 with linespoints title "Runtime" lc rgb "blue" pt 7 ps 1.5, \
-     "$data_theta_file" using 1:3 axes x1y2 with linespoints title "Energy Drift" lc rgb "red" pt 7 ps 1.5
+     "$data_theta_file" using 1:3 axes x1y2 with linespoints title "Distance Error" lc rgb "purple" pt 7 ps 1.5, \
+     "$data_theta_file" using 1:4 axes x1y2 with linespoints title "Energy Drift" lc rgb "red" pt 7 ps 1.5
 EOF
 fi
 
