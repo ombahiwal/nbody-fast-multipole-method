@@ -123,7 +123,7 @@ echo "theta runtime distance_error energy_drift relative_energy_error" > "$data_
 # Parameter Ranges
 body_counts=(1000 10000 50000 100000 200000 300000)
 node_counts=(1 2 3 4)
-thread_counts=(2 4 8 12 16 24)
+thread_counts=(2 4 8 12 16 20 24)
 theta_values=(0.1 0.5 0.7 0.9 1.05 1.2 1.4 1.5 2.0)
 
 # Check if we're on cluster (SLURM) or local
