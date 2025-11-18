@@ -41,9 +41,9 @@ We keep the raw files outside of Git (e.g. `data/raw/planets_moons.csv` and
    ./build/orbital_converter \
      --planets data/raw/planets_moons.csv \
      --asteroids data/raw/asteroids_full.csv \
-     --output data/scenario2_909981.csv \
+     --output data/scenario2_199981.csv \
      --exclude-classes TNO,CEN,AST,SAT \
-     --max-bodies 909981
+     --max-bodies 199981
    ```
    Adjust `--max-bodies` to the target size before committing the generated file.
 

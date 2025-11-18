@@ -106,11 +106,11 @@ branch implements the Barnes–Hut solar-system simulation mandated in `Slides.p
 | “Planets are in the wrong position vs. slides” | **Resolved** | Regression test + barycentric correction keep the Sun centered; ParaView animation at t = 0 matches the kickoff slides. |
 | “Plot explanations claim linear growth despite algorithmic theory” | **Resolved** | `benchmark/benchmarks.md` explicitly references Barnes–Hut O(N log N) trend and communication overhead; text no longer claims linear scaling. |
 | “Tests crash on login/computation nodes, coverage 77 %” | **Resolved** | Shared octree pool disabled automatically when OpenMP > 1 prevents races on many-core nodes; MPI-only tests (`test_parallel_mpi.cpp`) use small communicators; coverage now > 90 %. |
-| “benchmark.md copied from original repo; paths wrong” | **Resolved** | New benchmark doc points to regenerated folders (e.g., `benchmark/scenario2_909981__...`) and explains how to run `benchmark.sh`. |
+| “benchmark.md copied from original repo; paths wrong” | **Resolved** | New benchmark doc points to regenerated folders (e.g., `benchmark/scenario2_199981__...`) and explains how to run `benchmark.sh`. |
 | “GitLab runner not working” | **Ready** | Pipeline is Docker-executor friendly; instructions remain to register a runner, but config no longer references obsolete directories. |
 | “Changes made simulation unstable; theta trade-off ignored” | **Resolved** | θ criterion fixed, tree rebuild restored, barycentric correction reintroduced. Energy drift measurements (table in `PROFESSOR_FEEDBACK_RESPONSE.md`) show expected behavior. |
 | “Plots suspiciously similar to last year / no error formula” | **Resolved** | `benchmark.sh` now recomputes every diagram using the corrected code, includes energy drift + Σ‖p_bad − p_ref‖ metrics, and stores raw data in `benchmark/<scenario>/`. |
-| “Theta error plot unreadable” | **Resolved** | High-resolution plot with zoomed inset and symlog axis; see `benchmark/scenario2_909981__/plot_theta.png`. |
+| “Theta error plot unreadable” | **Resolved** | High-resolution plot with zoomed inset and symlog axis; see `benchmark/scenario2_199981__/plot_theta.png`. |
 | “benchmark distance total uses integer resolution” | **Resolved** | All Σ differences computed in FP64; metric stored in `benchmark/.../theta_distance.dat`. |
 | “Tests fail on computation node due to concurrency” | **Resolved** | Octree pool disabled for OpenMP>1, ensuring multi-thread builds fall back to thread-safe `new/delete`. |
 
@@ -130,7 +130,7 @@ branch implements the Barnes–Hut solar-system simulation mandated in `Slides.p
 - `cd build && ctest --output-on-failure` (13 tests, MPI + OpenMP friendly)  
 - `cmake --build build-coverage --target coverage` → 92 % lines / 83.9 % functions  
 - `./run_scenario1.sh` / `./run_scenario2.sh data/scenario2_199981.csv`  
-- `sbatch benchmark.sh data/scenario2_909981.csv 1h 1d 1d 1.05`
+- `sbatch benchmark.sh data/scenario2_199981.csv 1h 1d 1d 1.05`
 - Scenario catalogs (Nov 2025): `data/scenario1.csv` (18 983 bodies) and `data/scenario2_199981.csv` (≈200k bodies). See `SCENARIO_GUIDE.md` for the exact converter commands.
 
 The `rollback` branch therefore satisfies every Phase 1 requirement from `Slides.pdf`, addresses the previously reported inconsistencies, and documents both the working principles and the mathematical formulas in a way that can be audited directly against the source. Neither the historical `main` nor the legacy project meets these standards without the fixes described above.

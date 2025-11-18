@@ -26,7 +26,7 @@ set -x
 #   sbatch benchmark/benchmark.sh [input_file] [dt] [t_end] [vs] [theta]
 #
 # Defaults:
-#   input_file: data/scenario2_909981.csv
+#   input_file: data/scenario2_199981.csv
 #   dt: 1h
 #   t_end: 1d
 #   vs: 1d
@@ -62,7 +62,7 @@ if [ ! -f "CMakeLists.txt" ]; then
 fi
 
 # Default Parameters
-file=${1:-"data/scenario2_909981.csv"}
+file=${1:-"data/scenario2_199981.csv"}
 dt=${2:-"1h"}
 t_end=${3:-"1d"}
 vs=${4:-"1d"}
