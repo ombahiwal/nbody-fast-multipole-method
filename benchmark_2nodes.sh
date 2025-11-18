@@ -39,7 +39,7 @@ if [ ! -f "CMakeLists.txt" ]; then
     exit 1
 fi
 
-file=${1:-"data/scenario2_909981.csv"}
+file=${1:-"data/scenario2_199981.csv"}
 dt=${2:-"1h"}
 t_end=${3:-"1d"}
 vs=${4:-"1d"}
@@ -76,9 +76,9 @@ echo "nodes threads total_time" > "$data_threads_file"
 echo "threads nodes total_time" > "$data_nodes_file"
 echo "theta runtime energy_drift relative_energy_error" > "$data_theta_file"
 
-body_counts=(1000 10000 50000 100000 300000 910000)
+body_counts=(1000 10000 50000 100000 150000 199981)
 node_counts=(1 2)
-thread_counts=(2 8 16 32 48)
+thread_counts=(2 8 16 24)
 theta_values=(0.1 0.5 1.05 1.2 1.5 2.0)
 
 if [ -n "$SLURM_JOB_ID" ]; then
@@ -156,7 +156,7 @@ fixed_theta=1.05
 if [[ "$file" =~ scenario2_([0-9]+)\.csv ]]; then
     fixed_bodies=${BASH_REMATCH[1]}
 else
-    fixed_bodies=910000
+    fixed_bodies=199981
 fi
 
 echo "Starting Phase 1: Runtime vs. Number of Bodies"
