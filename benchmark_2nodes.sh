@@ -1,7 +1,7 @@
 #!/bin/bash
 
 #SBATCH --partition=all
-#SBATCH --nodelist=simcl1n[1-2]
+#SBATCH --nodelist=simcl1n[3,4]
 #SBATCH --job-name="bnchmrk_2nodes"
 #SBATCH --output=benchmark_2nodes_output.out
 #SBATCH --error=benchmark_2nodes_error.err
