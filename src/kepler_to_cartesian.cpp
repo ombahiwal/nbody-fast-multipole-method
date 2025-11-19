@@ -4,15 +4,43 @@
 #include <iostream>
 #include <algorithm>
 #include <cmath>
-#include <random>
 #include <unordered_map>
 #include <iomanip>
 #include <limits>
 #include <unordered_set>
 
+namespace {
+double computeDefaultAlbedo(const std::string& classType) {
+    // Deterministic representative values derived from the ranges in Slides.pdf
+    if (classType == "AMO" || classType == "APO" || classType == "ATE" || classType == "IEO" ||
+        classType == "MCA" || classType == "PAA" || classType == "HYA" || classType == "AST") {
+        return 0.50;  // Near-Earth / inner classes, high reflectivity
+    }
+    if (classType == "IMB") {
+        return 0.0665;  // Midpoint of [0.030, 0.103]
+    }
+    if (classType == "MBA") {
+        return 0.15;  // Midpoint of [0.097, 0.203]
+    }
+    if (classType == "OMB") {
+        return 0.3485;  // Midpoint of [0.197, 0.500]
+    }
+    if (classType == "CEN") {
+        return 0.6;  // Midpoint of [0.450, 0.750]
+    }
+    if (classType == "TJN") {
+        return 0.156;  // Midpoint of [0.124, 0.188]
+    }
+    if (classType == "TNO") {
+        return 0.076;  // Midpoint of [0.022, 0.130]
+    }
+    return 0.15;  // Generic fallback
+}
+}  // namespace
+
 // Convert orbital elements to Cartesian state vectors
 Body* convertKeplerToCartesian(const OrbitalElements& elem) {
-    
+
     // Use mu from orbital elements (can be different for satellites)
     double mu = elem.mu;
     
@@ -156,18 +184,24 @@ bool convertOrbitalElementsToCSV(const std::string& inputFilename, const std::st
 
     outputFile << "id,name,class,mass,pos_x,pos_y,pos_z,vel_x,vel_y,vel_z\n";
 
-    // Keep track of Sun-centric state vectors for non-satellites
-    std::unordered_map<std::string, Body> centralBodies;
+    struct ParsedRow {
+        std::string name;
+        std::string classType;
+        std::string centralBody;
+        double mass;
+        OrbitalElements elements;
+        bool isSatellite;
+        bool isCentralBody;
+    };
 
-    // Random number generator for albedo approximation
-    std::random_device rd;
-    std::mt19937 gen(rd());
-    int id = 0;
-    int bodiesWritten = 0;  // Track number of bodies written to output
+    std::vector<ParsedRow> parsedRows;
+    parsedRows.reserve(16384);
+
+    int bodiesRetained = 0;  // Track number of bodies retained for output
     
     while (std::getline(inputFile, line)) {
         // Check if we've reached the body limit (only applies if maxBodies > 0)
-        if (maxBodies > 0 && bodiesWritten >= maxBodies) {
+        if (maxBodies > 0 && bodiesRetained >= maxBodies) {
             break;  // Stop reading when limit is reached
         }
         std::istringstream iss(line);
@@ -186,7 +220,6 @@ bool convertOrbitalElementsToCSV(const std::string& inputFilename, const std::st
         double mass = 0.0;
         double albedo = 0.0;
         double diameter = 0.0;
-        // bool hasEssentialFields = true;
 
         // Extract `name`
         if (headerMap.count("name") && headerMap["name"] < tokens_size ) {
@@ -224,9 +257,6 @@ bool convertOrbitalElementsToCSV(const std::string& inputFilename, const std::st
         if (headerMap.count("mass") && headerMap["mass"] < tokens_size  && !tokens[headerMap["mass"]].empty()) {
             mass = std::stod(tokens[headerMap["mass"]]);
         } else if (headerMap.count("GM") && headerMap["GM"] < tokens_size && !tokens[headerMap["GM"]].empty()) {
-            // Use GM (gravitational parameter) if available
-            // GM is typically in km³/s²
-            // G = 6.67430e-11 m³/(kg·s²) = 6.67430e-20 km³/(kg·s²)
             double GM = std::stod(tokens[headerMap["GM"]]); // in km³/s²
             const double G_SI = 6.67430e-20; // km³/(kg·s²)
             mass = GM / G_SI; // in kg
@@ -236,35 +266,10 @@ bool convertOrbitalElementsToCSV(const std::string& inputFilename, const std::st
         if (headerMap.count("albedo") && headerMap["albedo"] < tokens_size  && !tokens[headerMap["albedo"]].empty()) {
             albedo = std::stod(tokens[headerMap["albedo"]]);
         } else {
-            std::cout << "Missing albedo for body: " << name << ". Approximating based on class...\n";
-            std::uniform_real_distribution<> dis(0.1, 0.2); // Default range for unknown classes
-
-            if (classType == "AMO" || classType == "APO" || classType == "ATE" || classType == "IEO" || 
-                classType == "MCA" || classType == "PAA" || classType == "HYA" || classType == "AST") {
-                dis = std::uniform_real_distribution<>(0.450, 0.550);
-            } else if (classType == "IMB") {
-                dis = std::uniform_real_distribution<>(0.030, 0.103);
-            } else if (classType == "MBA") {
-                dis = std::uniform_real_distribution<>(0.097, 0.203);
-            } else if (classType == "OMB") {
-                dis = std::uniform_real_distribution<>(0.197, 0.500);
-            } else if (classType == "CEN") {
-                dis = std::uniform_real_distribution<>(0.450, 0.750);
-            } else if (classType == "TJN") {
-                dis = std::uniform_real_distribution<>(0.124, 0.188); // Jupiter Trojans albedo range
-            } else if (classType == "TNO") {
-                dis = std::uniform_real_distribution<>(0.022, 0.130);
-            }
-            /*
-            else if (classType == "STA" || classType == "PLA" || classType == "DWA" || classType == "SAT") {
-                // dont know the for these classes
-                // dis = std::uniform_real_distribution<>(0.450, 0.550);
-            }
-            */
-            else {
-                std::cerr << "Unknown albedo range for class '" << classType << "'. Using default range.\n";
-            }
-            albedo = dis(gen);
+            albedo = computeDefaultAlbedo(classType);
+            std::cout << "Missing albedo for body: " << name
+                      << ". Using deterministic default " << albedo
+                      << " for class '" << classType << "'.\n";
         }
 
         // Extract or approximate `diameter`
@@ -277,14 +282,11 @@ bool convertOrbitalElementsToCSV(const std::string& inputFilename, const std::st
         }
 
         // Filter MBA asteroids: must have diameter >= 10 km (requirement for Scenario 1 only)
-        // Skip MBA asteroids that don't meet the diameter requirement (if filter enabled)
         if (filterMBA && classType == "MBA") {
             if (diameter <= 0.0) {
-                // If diameter couldn't be determined, skip this MBA asteroid
                 continue;
             }
             if (diameter < 10.0) {
-                // Skip MBA asteroids with diameter < 10 km
                 continue;
             }
         }
@@ -292,22 +294,17 @@ bool convertOrbitalElementsToCSV(const std::string& inputFilename, const std::st
         // Calculate mass if still missing
         if (mass == 0.0 && diameter > 0.0) {
             double rho;
-            // Determine density (rho) based on albedo and asteroid type
             if (albedo < 0.1) {
-                rho = 1380; // C-type (Chondrite) in kg/m³
+                rho = 1380; // C-type (Chondrite)
             } else if (albedo <= 0.2) {
-                rho = 2710; // S-type (Stony) in kg/m³
+                rho = 2710; // S-type (Stony)
             } else {
-                rho = 5320; // M-type (Nickel-Iron) in kg/m³
+                rho = 5320; // M-type (Nickel-Iron)
             }
-            // Convert diameter to radius in meters
-            double radius = (diameter / 2.0) * 1000.0; // Convert diameter (km) to radius (m)
-            // Calculate mass using the formula: mass = (4/3) * π * r³ * ρ
-            mass = (4.0 / 3.0) * M_PI * std::pow(radius, 3) * rho; // in kg
-            // std::cout << "Approximated mass for body: " << name << " using diameter and density.\n";
+            double radius = (diameter / 2.0) * 1000.0; // km -> m
+            mass = (4.0 / 3.0) * M_PI * std::pow(radius, 3) * rho;
         }
         
-        // If mass is still zero, warn but continue
         if (mass == 0.0) {
             std::cerr << "Mass could not be approximated for body: " << name
                     << ". Check if diameter and other properties are valid.\n";
@@ -329,58 +326,102 @@ bool convertOrbitalElementsToCSV(const std::string& inputFilename, const std::st
             elem.argOfPeriapsis = std::stod(tokens[headerMap["w"]]) * M_PI / 180.0;
             elem.meanAnomaly = std::stod(tokens[headerMap["ma"]]) * M_PI / 180.0;
             elem.epoch = std::stod(tokens[headerMap["epoch"]]);
-
         } else {
             std::cerr << "Missing essential orbital elements for row: " << line << ". Skipping..." << std::endl;
-            continue; // Skip if essential orbital elements are missing
+            continue;
         }
 
-        // For calculating mu, if it's a moon and we have its central body, use the central body's mass,
-        // otherwise use Sun's mass
         const double G = 1.48812e-34; // Gravitational constant in AU^3 kg^-1 day^-2
         const double mass_sun = 1.98847e30;     // Mass of the Sun in kg
-        double mu = (classType == "SAT" && centralBodies.count(centralBody))
-                    ? G * centralBodies[centralBody].mass
-                    : G * mass_sun;
-        elem.mu = mu;
+        elem.mu = G * mass_sun;
 
-        // Convert orbital elements to Cartesian state vectors
-        Body* body = convertKeplerToCartesian(elem);
+        ParsedRow row{
+            .name = name,
+            .classType = classType,
+            .centralBody = centralBody,
+            .mass = mass,
+            .elements = elem,
+            .isSatellite = (classType == "SAT"),
+            .isCentralBody = (classType == "PLA" || classType == "DWA")
+        };
 
-        // If this is a moon, translate by its central body's state
-        if (classType == "SAT" && centralBodies.count(centralBody)) {
-            Body& parent = centralBodies[centralBody];
-            body->x  += parent.x;
-            body->y  += parent.y;
-            body->z  += parent.z;
-            body->vx += parent.vx;
-            body->vy += parent.vy;
-            body->vz += parent.vz;
+        parsedRows.push_back(std::move(row));
+        bodiesRetained++;  // Increment counter for each body retained
+    }
+
+    // Build central body state map (planets + dwarf planets) before handling satellites
+    struct BodyState {
+        double mass;
+        double x, y, z;
+        double vx, vy, vz;
+    };
+
+    std::unordered_map<std::string, BodyState> centralBodies;
+    centralBodies.reserve(parsedRows.size());
+
+    for (const auto& row : parsedRows) {
+        if (!row.isCentralBody) {
+            continue;
         }
 
-        // Write state vectors to the output file
-        outputFile << id << "," 
-                   << name << ","    // name (can be empty string if missing)
-                   << classType << "," // class
-                   << mass << "," // mass
-                   << body->x << ","    // pos_x
-                   << body->y << ","    // pos_y
-                   << body->z << ","    // pos_z
-                   << body->vx << ","   // vel_x
-                   << body->vy << ","   // vel_y
-                   << body->vz << "\n"; // vel_z
-
-        // If planet or dwarf planet, store the body for translating its moons later,
-        // we assume the planets and dwarf planets come first in the csv
-        // so we should have a proper map before getting to the moons
-        body->mass = mass;
-        if (classType == "PLA" || classType == "DWA") {
-            centralBodies[name] = *body;    // copy the Body into the map
+        Body* body = convertKeplerToCartesian(row.elements);
+        if (body == nullptr) {
+            continue;
         }
 
-        id++;
-        bodiesWritten++;  // Increment counter for each body written
+        centralBodies[row.name] = BodyState{
+            row.mass, body->x, body->y, body->z, body->vx, body->vy, body->vz
+        };
         delete body;
+    }
+
+    // Second pass: convert rows in original order and write output
+    int id = 0;
+    for (const auto& row : parsedRows) {
+        OrbitalElements elem = row.elements;
+
+        if (row.isSatellite) {
+            auto it = centralBodies.find(row.centralBody);
+            if (it != centralBodies.end()) {
+                const double G = 1.48812e-34;
+                elem.mu = G * it->second.mass;
+            }
+        }
+
+        Body* body = convertKeplerToCartesian(elem);
+        if (body == nullptr) {
+            std::cerr << "Failed to convert orbital elements for body: " << row.name << std::endl;
+            continue;
+        }
+
+        if (row.isSatellite) {
+            auto it = centralBodies.find(row.centralBody);
+            if (it != centralBodies.end()) {
+                body->x  += it->second.x;
+                body->y  += it->second.y;
+                body->z  += it->second.z;
+                body->vx += it->second.vx;
+                body->vy += it->second.vy;
+                body->vz += it->second.vz;
+            } else {
+                std::cerr << "Warning: central body '" << row.centralBody
+                          << "' not found for satellite '" << row.name << "'. Using heliocentric state." << std::endl;
+            }
+        }
+
+        outputFile << id << ","
+                   << row.name << ","
+                   << row.classType << ","
+                   << row.mass << ","
+                   << body->x << ","
+                   << body->y << ","
+                   << body->z << ","
+                   << body->vx << ","
+                   << body->vy << ","
+                   << body->vz << "\n";
+
+        delete body;
+        id++;
     }
 
     inputFile.close();

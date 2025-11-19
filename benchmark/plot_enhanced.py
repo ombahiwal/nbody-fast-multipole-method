@@ -109,6 +109,10 @@ def plot_threads_enhanced(data_file, output_file, fixed_nodes, fixed_bodies, fix
     
     threads = data['data'][:, 1]
     runtime = data['data'][:, 2]
+
+    order = np.argsort(threads)
+    threads = threads[order]
+    runtime = runtime[order]
     
     fig, ax = plt.subplots(figsize=(10, 6))
     ax.plot(
@@ -122,6 +126,7 @@ def plot_threads_enhanced(data_file, output_file, fixed_nodes, fixed_bodies, fix
     )
     ax.set_xlabel('OpenMP Threads', fontsize=13, fontweight='bold')
     ax.set_ylabel('Total Time (s)', fontsize=13, fontweight='bold')
+    ax.set_yscale('log', base=10)
     ax.set_title(
         f'Runtime vs. Threads (Nodes={fixed_nodes}, Bodies={fixed_bodies}, θ={fixed_theta})',
         fontsize=14,
@@ -130,8 +135,9 @@ def plot_threads_enhanced(data_file, output_file, fixed_nodes, fixed_bodies, fix
     ax.set_xticks(threads)
     min_time = runtime.min()
     max_time = runtime.max()
-    margin = max(0.05, (max_time - min_time) * 0.15)
-    ax.set_ylim(min_time - margin, max_time + margin)
+    lower = max(min_time * 0.8, 1e-6)
+    upper = max_time * 1.2
+    ax.set_ylim(lower, upper)
     ax.grid(True, linestyle='--', alpha=0.35)
     ax.legend(loc='upper right')
 
@@ -140,7 +146,18 @@ def plot_threads_enhanced(data_file, output_file, fixed_nodes, fixed_bodies, fix
         best_idx = int(np.argmin(runtime))
         best_threads = int(threads[best_idx])
         best_time = runtime[best_idx]
-        improvement = baseline / best_time
+        improvement = baseline / best_time if best_time else float('inf')
+        ax.text(
+            0.02,
+            0.95,
+            "Observation:\n"
+            f"- Baseline ({int(threads[0])} threads): {baseline:.2f}s\n"
+            f"- Best ({best_threads} threads): {best_time:.2f}s ({improvement:.2f}× faster)",
+            transform=ax.transAxes,
+            fontsize=10,
+            verticalalignment='top',
+            bbox=dict(boxstyle='round', facecolor='lavender', alpha=0.8),
+        )
     
     plt.tight_layout()
     plt.savefig(output_file, dpi=300, bbox_inches='tight')
@@ -156,6 +173,10 @@ def plot_nodes_enhanced(data_file, output_file, fixed_threads, fixed_bodies, fix
     
     nodes = data['data'][:, 1]
     runtime = data['data'][:, 2]
+
+    order = np.argsort(nodes)
+    nodes = nodes[order]
+    runtime = runtime[order]
     
     fig, ax = plt.subplots(figsize=(10, 6))
     ax.plot(
@@ -169,6 +190,7 @@ def plot_nodes_enhanced(data_file, output_file, fixed_threads, fixed_bodies, fix
     )
     ax.set_xlabel('MPI Nodes', fontsize=13, fontweight='bold')
     ax.set_ylabel('Total Time (s)', fontsize=13, fontweight='bold')
+    ax.set_yscale('log', base=10)
     ax.set_title(
         f'Runtime vs. Nodes (Threads/rank={fixed_threads}, Bodies={fixed_bodies}, θ={fixed_theta})',
         fontsize=14,
@@ -177,22 +199,21 @@ def plot_nodes_enhanced(data_file, output_file, fixed_threads, fixed_bodies, fix
     ax.set_xticks(nodes)
     min_time = runtime.min()
     max_time = runtime.max()
-    ax.set_ylim(min_time * 0.8, max_time * 1.2)
+    ax.set_ylim(max(min_time * 0.8, 1e-6), max_time * 1.2)
     ax.grid(True, linestyle='--', alpha=0.35)
     ax.legend(loc='upper right')
 
     if len(nodes) > 1:
         base_time = runtime[0]
         final_time = runtime[-1]
-        speedup = base_time / final_time
+        speedup = base_time / final_time if final_time else float('inf')
         ideal = nodes[-1] / nodes[0]
         efficiency = (speedup / ideal) * 100.0
         explanation = (
             f'Observation:\n'
-            f'- Increasing nodes from {int(nodes[0])}→{int(nodes[-1])} cuts runtime '
-            f'from {base_time:.2f}s to {final_time:.2f}s ({speedup:.2f}× speedup).\n'
-            f'- Efficiency ≈ {efficiency:.1f}% because communication/IO overhead grows once '
-            f'the domain is split over many ranks.'
+            f'- Increasing nodes {int(nodes[0])}→{int(nodes[-1])} drops runtime '
+            f'from {base_time:.2f}s to {final_time:.2f}s ({speedup:.2f}×).\n'
+            f'- Parallel efficiency ≈ {efficiency:.1f}%.'
         )
     else:
         explanation = 'Observation: only one node was sampled.'

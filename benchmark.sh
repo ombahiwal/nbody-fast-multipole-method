@@ -124,15 +124,13 @@ echo "theta runtime distance_error energy_drift relative_energy_error" > "$data_
 body_counts=(1000 10000 50000 100000 200000 300000)
 node_counts=(1 2 3 4)
 thread_counts=(2 4 8 12 16 20 24 28 32)
-theta_values=(0.5 0.7 0.9 1.05 1.2 1.4 1.5 2.0)
+theta_values=(0.1 0.5 0.7 0.9 1.05 1.2 1.4 1.5 2.0)
 # remove theta 0.1 because it's too slow for testing
 
 # Check if we're on cluster (SLURM) or local
 if [ -n "$SLURM_JOB_ID" ]; then
-    RUN_CMD="srun --exclusive -N"
     IS_CLUSTER=true
 else
-    RUN_CMD="mpirun -np"
     IS_CLUSTER=false
     echo "Warning: Not running on SLURM cluster. Using local MPI."
     echo "For proper benchmarks, submit via: sbatch benchmark.sh"
@@ -176,14 +174,19 @@ run_simulation() {
     if [ "$IS_CLUSTER" = true ]; then
         # Change to build directory for execution
         cd "$BUILD_DIR"
-        simulation_output=$($RUN_CMD "$nodes" "$simulate_binary" \
+        simulation_output=$(srun --export=ALL --exclusive \
+            --nodes "$nodes" \
+            --ntasks "$nodes" \
+            --ntasks-per-node 1 \
+            --cpus-per-task "$threads" \
+            "$simulate_binary" \
             --file "$file" --dt "$dt" --t_end "$t_end" --vs "$vs" \
             --vs_dir "$benchmark_dir/vs_outputs" --theta "$current_theta" --bodies "$bodies" --log 2>&1) || exit_code=$?
         cd "$PROJECT_ROOT"
     else
-        # Local MPI: nodes parameter is ignored, use -np 1 for single process
+        # Local MPI: scale ranks with the requested node count
         cd "$BUILD_DIR"
-        simulation_output=$($RUN_CMD 1 "$simulate_binary" \
+        simulation_output=$(mpirun -np "$nodes" "$simulate_binary" \
             --file "$file" --dt "$dt" --t_end "$t_end" --vs "$vs" \
             --vs_dir "$benchmark_dir/vs_outputs" --theta "$current_theta" --bodies "$bodies" 2>&1) || exit_code=$?
         cd "$PROJECT_ROOT"
@@ -610,6 +613,7 @@ set grid
 set key outside
 set ytics nomirror
 set y2tics
+        set logscale y
 
 plot "$data_threads_file" using 2:4 with linespoints title "Speedup" lc rgb "blue" pt 7 ps 1.5, \
      "$data_threads_file" using 2:5 axes x1y2 with linespoints title "Efficiency (%)" lc rgb "red" pt 7 ps 1.5
@@ -636,6 +640,7 @@ set grid
 set key outside
 set ytics nomirror
 set y2tics
+        set logscale y
 
 plot "$data_nodes_file" using 2:4 with linespoints title "Speedup" lc rgb "blue" pt 7 ps 1.5, \
      "$data_nodes_file" using 2:5 axes x1y2 with linespoints title "Efficiency (%)" lc rgb "red" pt 7 ps 1.5
