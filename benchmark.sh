@@ -303,7 +303,7 @@ PY
 # Phase 1: Runtime vs. Number of Bodies
 # =======================
 fixed_nodes=4
-fixed_threads=8
+fixed_threads=12
 fixed_theta=1.05
 # Extract body count from filename if possible, otherwise use default
 if [[ "$file" =~ scenario2_([0-9]+)\.csv ]]; then

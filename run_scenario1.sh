@@ -92,7 +92,7 @@ if [ ! -f "$INPUT_FILE" ]; then
 fi
 
 # Set OpenMP environment for optimal performance
-export OMP_NUM_THREADS=8
+export OMP_NUM_THREADS=12
 export OMP_PROC_BIND=close
 export OMP_PLACES=cores
 
