@@ -335,15 +335,14 @@ bool convertOrbitalElementsToCSV(const std::string& inputFilename, const std::st
         const double mass_sun = 1.98847e30;     // Mass of the Sun in kg
         elem.mu = G * mass_sun;
 
-        ParsedRow row{
-            .name = name,
-            .classType = classType,
-            .centralBody = centralBody,
-            .mass = mass,
-            .elements = elem,
-            .isSatellite = (classType == "SAT"),
-            .isCentralBody = (classType == "PLA" || classType == "DWA")
-        };
+        ParsedRow row;
+        row.name = name;
+        row.classType = classType;
+        row.centralBody = centralBody;
+        row.mass = mass;
+        row.elements = elem;
+        row.isSatellite = (classType == "SAT");
+        row.isCentralBody = (classType == "PLA" || classType == "DWA");
 
         parsedRows.push_back(std::move(row));
         bodiesRetained++;  // Increment counter for each body retained
