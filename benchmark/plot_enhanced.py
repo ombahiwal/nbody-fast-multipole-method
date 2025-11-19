@@ -58,9 +58,9 @@ def plot_bodies_enhanced(data_file, output_file, fixed_nodes, fixed_threads, fix
     bodies = data['data'][:, 0]
     runtime = data['data'][:, 3]
     
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(16, 6))
+    fig, ax1 = plt.subplots(figsize=(10, 6))
     
-    # Left plot: Runtime with theoretical lines and error bars
+    # Runtime with log-x axis
     ax1.errorbar(bodies, runtime, yerr=None, fmt='o-', linewidth=2.5, 
                  markersize=10, color='#1f77b4', capsize=5, capthick=2, 
                  label='Measured Runtime', zorder=3, alpha=0.8)
@@ -78,29 +78,18 @@ def plot_bodies_enhanced(data_file, output_file, fixed_nodes, fixed_threads, fix
     ax1.grid(True, alpha=0.3, linestyle='--')
     ax1.legend(fontsize=11, loc='upper left', framealpha=0.9)
     
-    # Right plot: Time per body (efficiency metric)
-    time_per_body = runtime / bodies
-    ax2.plot(bodies, time_per_body, 's-', linewidth=2.5, 
-             markersize=10, color='#d62728', label='Time per Body', zorder=3)
-    ax2.set_xscale('log', base=10)
-    ax2.set_xlabel('Number of Bodies', fontsize=14, fontweight='bold')
-    ax2.set_ylabel('Time per Body (s)', fontsize=14, fontweight='bold')
-    ax2.set_title('Computational Efficiency', fontsize=14, fontweight='bold')
-    ax2.grid(True, alpha=0.3, linestyle='--')
-    ax2.legend(fontsize=11, framealpha=0.9)
-    
     # Add quantitative metrics text
     if len(bodies) > 1:
         scaling_factor = (runtime[-1] / runtime[0]) / (bodies[-1] / bodies[0])
         approx_order = "N log N" if scaling_factor < 0.2 else "N"
-        ax2.text(
+        ax1.text(
             0.02,
             0.98,
             "Interpretation:\n"
             f"- Runtime grows ~{approx_order}\n"
             f"- Scaling factor {(scaling_factor):.2f} (1.0 = ideal N)\n"
             "- Large-N region dominated by tree walk cost",
-            transform=ax2.transAxes,
+            transform=ax1.transAxes,
             fontsize=10,
             verticalalignment='top',
             bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.6),

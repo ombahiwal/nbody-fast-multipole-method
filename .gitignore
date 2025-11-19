@@ -70,7 +70,7 @@ __pycache__/
 
 # Simulation data and output files
 # *.csv
-*.dat
+
 *.log
 
 # ParaView files (must not be submitted)
