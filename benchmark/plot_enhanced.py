@@ -152,22 +152,6 @@ def plot_threads_enhanced(data_file, output_file, fixed_nodes, fixed_bodies, fix
         best_threads = int(threads[best_idx])
         best_time = runtime[best_idx]
         improvement = baseline / best_time
-        explanation = (
-            f'Observation:\n'
-            f'- Going from {int(threads[0])} to {best_threads} threads improves runtime '
-            f'by only {improvement:.2f}× ({baseline:.2f}s → {best_time:.2f}s).\n'
-            f'- Beyond {best_threads} threads the curve flattens because each MPI rank already '
-            f'occupies a socket; additional OpenMP threads contend for memory bandwidth.'
-        )
-        ax.text(
-            0.02,
-            0.95,
-            explanation,
-            transform=ax.transAxes,
-            fontsize=10,
-            verticalalignment='top',
-            bbox=dict(boxstyle='round', facecolor='lavender', alpha=0.7),
-        )
     
     plt.tight_layout()
     plt.savefig(output_file, dpi=300, bbox_inches='tight')
@@ -204,8 +188,7 @@ def plot_nodes_enhanced(data_file, output_file, fixed_threads, fixed_bodies, fix
     ax.set_xticks(nodes)
     min_time = runtime.min()
     max_time = runtime.max()
-    margin = max(0.1, (max_time - min_time) * 0.15)
-    ax.set_ylim(min_time - margin, max_time + margin)
+    ax.set_ylim(min_time * 0.8, max_time * 1.2)
     ax.grid(True, linestyle='--', alpha=0.35)
     ax.legend(loc='upper right')
 
@@ -269,6 +252,7 @@ def plot_theta_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, fixed
     )
     ax.set_xlabel('Theta (θ)', fontsize=13, fontweight='bold')
     ax.set_ylabel('Runtime (s)', fontsize=13, fontweight='bold')
+    ax.set_yscale('log')
     ax.set_title(
         f'Runtime vs. θ (Bodies={fixed_bodies}, Nodes={fixed_nodes}, Threads={fixed_threads})',
         fontsize=14,
@@ -277,8 +261,7 @@ def plot_theta_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, fixed
     ax.set_xticks(theta)
     min_time = runtime.min()
     max_time = runtime.max()
-    margin = max(0.1, (max_time - min_time) * 0.15)
-    ax.set_ylim(min_time - margin, max_time + margin)
+    ax.set_ylim(min_time * 0.8, max_time * 1.2)
     ax.grid(True, linestyle='--', alpha=0.35)
 
     if distance_diff is not None:

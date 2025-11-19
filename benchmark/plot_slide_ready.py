@@ -66,11 +66,11 @@ def plot_bodies(ax: plt.Axes, data: np.ndarray) -> None:
     ax.set_title("Runtime vs. Body Count", fontweight="bold")
     ax.set_xlabel("Bodies")
     ax.set_ylabel("Runtime [s]")
+    ax.set_yscale("log")
     ax.set_xscale("log", base=10)
     min_runtime = runtime.min()
     max_runtime = runtime.max()
-    margin = max(0.05, (max_runtime - min_runtime) * 0.15)
-    ax.set_ylim(min_runtime - margin, max_runtime + margin)
+    ax.set_ylim(min_runtime * 0.8, max_runtime * 1.2)
     ax.grid(True, which="both", linestyle="--", alpha=0.35)
     ax.legend(loc="upper left", fontsize=9)
 
