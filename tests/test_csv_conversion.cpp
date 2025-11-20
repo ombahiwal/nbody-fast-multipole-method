@@ -156,39 +156,81 @@ TEST_F(CSVConversionTest, CombineCSVFiles_Duplicates) {
     const std::string file2 = test_dir + "/file2.csv";
     const std::string output = test_dir + "/combined.csv";
     
-    // Create two files with duplicate body (Pluto)
+    // Create two files with duplicate positions (different names)
     {
         std::ofstream f1(file1);
         f1 << "id,name,class,mass,pos_x,pos_y,pos_z,vel_x,vel_y,vel_z\n";
-        f1 << "0,Pluto,DWA,1.3e22,10.0,20.0,5.0,0.1,0.2,0.3\n";
+        f1 << "0,BodyOriginal,DWA,1.3e22,10.0,20.0,5.0,0.1,0.2,0.3\n";
     }
     
     {
         std::ofstream f2(file2);
         f2 << "id,name,class,mass,pos_x,pos_y,pos_z,vel_x,vel_y,vel_z\n";
-        f2 << "0,Pluto,DWA,1.3e22,10.1,20.1,5.1,0.11,0.21,0.31\n"; // Duplicate
+        f2 << "0,BodyDuplicate,DWA,1.3e22,10.0,20.0,5.0,0.11,0.21,0.31\n"; // Duplicate position
         f2 << "1,NewBody,AST,1.0e18,1.0,2.0,3.0,0.01,0.02,0.03\n";
     }
 
     combineCSVFiles(file1, file2, output);
 
-    // Count bodies (should be 3: Sun + Pluto + NewBody, no duplicate Pluto)
+    // Count bodies (should be 3: Sun + BodyOriginal + NewBody, duplicate position removed)
     std::ifstream out(output);
     std::string line;
     std::getline(out, line); // Skip header
     
     int count = 0;
-    int pluto_count = 0;
+    int original_count = 0;
+    int duplicate_count = 0;
     
     while (std::getline(out, line)) {
         if (!line.empty()) {
             count++;
-            if (line.find("Pluto") != std::string::npos) pluto_count++;
+            if (line.find("BodyOriginal") != std::string::npos) original_count++;
+            if (line.find("BodyDuplicate") != std::string::npos) duplicate_count++;
         }
     }
     
-    EXPECT_EQ(count, 3); // Sun + Pluto + NewBody
-    EXPECT_EQ(pluto_count, 1); // Pluto should appear only once
+    EXPECT_EQ(count, 3); // Sun + BodyOriginal + NewBody
+    EXPECT_EQ(original_count, 1);
+    EXPECT_EQ(duplicate_count, 0); // duplicate position removed
+}
+
+TEST_F(CSVConversionTest, CombineCSVFiles_AllowsSameNameDifferentPosition) {
+    const std::string file1 = test_dir + "/name_dup_file1.csv";
+    const std::string file2 = test_dir + "/name_dup_file2.csv";
+    const std::string output = test_dir + "/name_dup_combined.csv";
+
+    {
+        std::ofstream f1(file1);
+        f1 << "id,name,class,mass,pos_x,pos_y,pos_z,vel_x,vel_y,vel_z\n";
+        f1 << "0,Pluto,DWA,1.3e22,10.0,20.0,5.0,0.1,0.2,0.3\n";
+    }
+
+    {
+        std::ofstream f2(file2);
+        f2 << "id,name,class,mass,pos_x,pos_y,pos_z,vel_x,vel_y,vel_z\n";
+        f2 << "0,Pluto,DWA,1.3e22,15.0,25.0,8.0,0.11,0.21,0.31\n"; // Same name, different position
+    }
+
+    combineCSVFiles(file1, file2, output);
+
+    std::ifstream out(output);
+    std::string line;
+    std::getline(out, line); // header
+
+    int count = 0;
+    int pluto_count = 0;
+
+    while (std::getline(out, line)) {
+        if (!line.empty()) {
+            count++;
+            if (line.find("Pluto") != std::string::npos) {
+                pluto_count++;
+            }
+        }
+    }
+
+    EXPECT_EQ(count, 3); // Sun + 2 Plutos
+    EXPECT_EQ(pluto_count, 2); // both retained
 }
 
 TEST_F(CSVConversionTest, CombineCSVFiles_SunAdded) {

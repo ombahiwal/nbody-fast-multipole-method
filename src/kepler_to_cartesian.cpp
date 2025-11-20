@@ -430,6 +430,50 @@ bool convertOrbitalElementsToCSV(const std::string& inputFilename, const std::st
 }
 
 
+namespace {
+struct PositionKey {
+    long long qx;
+    long long qy;
+    long long qz;
+
+    bool operator==(const PositionKey& other) const {
+        return qx == other.qx && qy == other.qy && qz == other.qz;
+    }
+};
+
+struct PositionKeyHasher {
+    size_t operator()(const PositionKey& key) const noexcept {
+        size_t h1 = std::hash<long long>{}(key.qx);
+        size_t h2 = std::hash<long long>{}(key.qy);
+        size_t h3 = std::hash<long long>{}(key.qz);
+        return h1 ^ (h2 << 1) ^ (h3 << 2);
+    }
+};
+
+inline long long quantizePosition(double value) {
+    constexpr double kScale = 1e9; // Quantize to the nanometer-equivalent in AU to avoid FP noise
+    return static_cast<long long>(std::llround(value * kScale));
+}
+
+bool buildPositionKey(const std::vector<std::string>& tokens, PositionKey& key) {
+    if (tokens.size() <= 6) {
+        return false;
+    }
+
+    try {
+        double x = std::stod(tokens[4]);
+        double y = std::stod(tokens[5]);
+        double z = std::stod(tokens[6]);
+        key.qx = quantizePosition(x);
+        key.qy = quantizePosition(y);
+        key.qz = quantizePosition(z);
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+} // namespace
+
 void combineCSVFiles(const std::string& inputFile1, const std::string& inputFile2, const std::string& outputFile) {
     std::ifstream file1(inputFile1);
     std::ifstream file2(inputFile2);
@@ -440,7 +484,8 @@ void combineCSVFiles(const std::string& inputFile1, const std::string& inputFile
         return;
     }
 
-    std::unordered_set<std::string> uniqueNames; // To track already included "name" values
+    std::unordered_set<std::string> uniqueNames; // Fallback dedup for rows without valid position
+    std::unordered_set<PositionKey, PositionKeyHasher> uniquePositions;
     std::string line;
     int currentID = 0; // Continuous ID starting from 0
 
@@ -455,6 +500,7 @@ void combineCSVFiles(const std::string& inputFile1, const std::string& inputFile
     // Insert Sun manually at origin with reference mass and epoch
     // Sun/Sol must always be manually added at the coordinates origin
     uniqueNames.insert("Sun");
+    uniquePositions.insert(PositionKey{0, 0, 0});
     output << currentID++ << ",Sun,STA,1.98847e+30,0,0,0,0,0,0\n";
 
     // Helper function to process a file
@@ -471,12 +517,28 @@ void combineCSVFiles(const std::string& inputFile1, const std::string& inputFile
 
             if (tokens.size() > 1) { // Ensure the line has at least two columns
                 std::string name = tokens[1]; // "name" is the second column
-                if (!name.empty() && uniqueNames.find(name) != uniqueNames.end()) {
-                    std::cerr << "Duplicate found: " << name << "\n";
-                } else {
-                    if (!name.empty()) {
+
+                PositionKey key{};
+                bool hasPosition = buildPositionKey(tokens, key);
+                bool isDuplicate = false;
+
+                if (hasPosition) {
+                    if (uniquePositions.find(key) != uniquePositions.end()) {
+                        std::cerr << "Duplicate position detected for body: " << name << "\n";
+                        isDuplicate = true;
+                    } else {
+                        uniquePositions.insert(key);
+                    }
+                } else if (!name.empty()) {
+                    if (uniqueNames.find(name) != uniqueNames.end()) {
+                        std::cerr << "Duplicate name (no position data) detected for body: " << name << "\n";
+                        isDuplicate = true;
+                    } else {
                         uniqueNames.insert(name);
                     }
+                }
+
+                if (!isDuplicate) {
                     tokens[0] = std::to_string(currentID++); // Update the ID column to be continuous
                     for (size_t i = 0; i < tokens.size(); ++i) {
                         output << tokens[i];
