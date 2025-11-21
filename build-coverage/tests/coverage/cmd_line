@@ -1,1 +1,0 @@
-genhtml --demangle-cpp --ignore-errors inconsistent --ignore-errors corrupt --ignore-errors category -o coverage coverage.info

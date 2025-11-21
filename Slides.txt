@@ -1,0 +1,2237 @@
+Linus Bantel,
+Alexander Strack,
+Prof. Dr. Dirk Pflüger
+
+Lab Course:
+Solar System
+Simulation
+
+Who are we?
+
+Linus Bantel
+
+Alexander Strack
+
+Prof. Dr. Dirk Pflüger
+
+Linus.Bantel@ipvs.unistuttgart.de
+
+Alexander.Strack@ipvs.unistuttgart.de
+
+Dirk.Pflueger@ipvs.unistuttgart.de
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+1 / 27
+
+Learning Goals
+Implementation of a non-trivial project in a small group as well as an individual extension of it.
+Get a feeling for intra- and inter-node parallelization strategies and frameworks.
+Usage of established frameworks in the High-Performance Computing (HPC) community like
+OpenMP 2 and MPI 2 .
+Practical application of tree data structures.
+Working with C++ as one of the most widely used programming languages in HPC.
+Practical experiences with Git (using our GitLab instance 2 ; for more information about Git see
+Git HowTo 2 ) and Continuous Integration (CI) testing.
+Getting familiar with Linux, remote development, compute clusters, and cluster resource
+management software like SLURM 2 .
+Usage of established programs in scientific computing (e.g., ParaView 2 for visualization).
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+2 / 27
+
+Content of the Lab Course
+Lab Course divided into multiple phases:
+Group Formation Independent formation of groups of up to 2.
+(Deadline: 22.10.2025)
+Phase 1 Get familiar with the n-body simulation and implement it using the tree-based
+Barnes-Hut algorithm on a multi-node system in the previously formed group.
+(Deadline: 03.12.2025)
+Phase 2 Extending your previous code with an individual project.
+(Deadline: 04.02.2026)
+Final Presentation Present your results of phase 2 in a 15 min presentation.
+(Date: TBA)
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+3 / 27
+
+Content of the Lab Course
+Lab Course divided into multiple phases:
+Group Formation Independent formation of groups of up to 2.
+(Deadline: 22.10.2025)
+Phase 1 Get familiar with the n-body simulation and implement it using the tree-based
+Barnes-Hut algorithm on a multi-node system in the previously formed group.
+(Deadline: 03.12.2025)
+Phase 2 Extending your previous code with an individual project.
+(Deadline: 04.02.2026)
+Final Presentation Present your results of phase 2 in a 15 min presentation.
+(Date: TBA)
+Approval of phase 1 not later than the deadline.
+$ Reaching phase 2 only after the successful acceptance of phase 1.
+$ If you finish phase 1 early and let us know, you will have more time for phase 2!
+In addition, there will be two small competitions at the end of phase 1 (more on that later).
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+3 / 27
+
+Additional Meetings
+Every two weeks we will have a short mandatory meeting where every group presents their
+progress in a short 5 min presentation. (Dates: 05.11.2025, 19.11.2025, 07.01.2026, 21.01.2026)
+Necessary content:
+Summary: a short summary of what you did in the last two weeks and whether to achieved
+your previous goals.
+Problems: the biggest problems you encountered.
+Next Steps: the next steps you will work on in the next weeks.
+Additional remarks or questions are also welcome!
+A slide template can be found in ILIAS 2 , but other slide templates can also be used.
+
+$ This is only meant as assistance for you and will not influence the final grade!
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+4 / 27
+
+Group Formation
+
+Independent formation of groups of up to 2 (e.g., using the ILIAS forum 2 ).
+The first submission in ILIAS 2 should consist of a simple text file containing all group members
+and a group name used for the competition and your repository in our GitLab.
+Deadline: 22.10.2025
+If you did not find a group until 22.10.2025, contact us via email and we will assign you to a group.
+If you did not create an ILIAS submission and did not contact us via email, you do not count as a
+participant in this lab course!
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+5 / 27
+
+Phase 1: Goal
+Parallel, distributed n-body simulation using the tree-based Barnes-Hut algorithm of the
+planets, dwarf planets, moons, and asteroids in our solar system.
+
+Our solar system, including outer dwarf
+planets and TransNeptunian Objects.
+Our solar system zoomed in to Jupiter and
+the main asteroid belt, Earth highlighted.
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+6 / 27
+
+Phase 1: Goal
+Simulation of our solar system: planets, dwarf planets, moons, and asteroids
+(larger than 10 km).
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+7 / 27
+
+Theory: Basic Idea of N-Body Simulations
+The goal of an n-body simulation is to establish equations of motion for each body.
+⃗v 1
+
+m1
+⃗a 1,2
+
+⃗a 3,
+
+⃗a 2,1
+⃗a2,3
+
+1
+
+⃗r1
+
+⃗a3,2
+
+⃗v3
+
+3
+
+⃗v2
+
+⃗a 1,
+
+m2
+
+m3
+
+⃗r 2
+⃗r3
+
+(0, 0, 0)
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+8 / 27
+
+Theory: Naive Formulation of an N-Body Simulation Problem
+Each body i with its mass mi and position vector ⃗ri experiences the force ⃗ai from all
+other bodies according to Newton’s law of universal gravitation:
+⃗ai =
+
+X
+i̸=j
+
+Gmj
+
+⃗rj − ⃗ri
+3
+
+(∥⃗rj − ⃗ri ∥22 + ϵ2 ) 2
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+9 / 27
+
+Theory: Naive Formulation of an N-Body Simulation Problem
+Each body i with its mass mi and position vector ⃗ri experiences the force ⃗ai from all
+other bodies according to Newton’s law of universal gravitation:
+⃗ai =
+
+X
+i̸=j
+
+Gmj
+
+⃗rj − ⃗ri
+3
+
+(∥⃗rj − ⃗ri ∥22 + ϵ2 ) 2
+
+3
+
+m
+gravitational constant: G = 6.674 30 × 10−11 kg·s
+2
+
+The physical units of G do not reflect the units used in the data sets.
+softening factor: ϵ = 1 × 10−11 to prevent collisions between two bodies
+∥∥22 : squared Euclidean distance
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+9 / 27
+
+Phase 1: Requirements - Scenario 1
+Simulating our solar system with the provided planets and moons as well as all asteroids
+with a given diameter and albedo and where the main-belt asteroids (MBA) are
+further constraint with a diameter greater or equal than 10 km must not take longer
+than 1 h on our target system simcl1 using 4 compute nodes:
+srun --exclusive -N 4 ./simulate --file scenario1.csv --dt 1h --t_end 12y --vs 2d --vs_dir sim_s1 --theta 1.05
+
+Simulation result of the inner solar system with different colors for the different orbit classes
+after 105 192 time steps with 19 054 bodies.
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+10 / 27
+
+Phase 1: Requirements - Scenario 2
+This time you have 30 min and again 4 compute nodes. Try to simulate as many
+planets, moons, and asteroids as possible for one Earth year!
+srun --exclusive -N 4 ./simulate --file scenario2.csv --dt 1h --t_end 1y --vs 7d --vs_dir sim_s2 --theta 1.05
+
+Example initial state with 1 216 869 bodies (approximately the maximum number of asteroids in
+NASA JPL’s Small-Body Database).
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+11 / 27
+
+Phase 1: Simulation Data
+The data sets containing the planets and moons as well as the asteroids for scenario 1 can be
+found in ILIAS 2 :
+For scenario 2 additional asteroid data can be queried using NASA Jet Propulsion Laboratory’s
+(JPL) Small-Body Database 2 .
+Be aware that some bodies may appear multiple times (e.g., Pluto and its moons) and you have
+to take care that these bodies are only used once in the actual simulation!
+Note: all data is given using the Keplerian orbital elements that must first be converted to
+Cartesian state vectors.
+Attention: The Sun/Sol (with the reference mass 1.988 47 × 1030 kg and epoch 2451544.5 JD)
+must always be manually added at the coordinate’s origin since it is impossible to specify its
+orbital elements with respect to itself.
+All data must be saved and processed using double precision (FP64, double ) floating point
+types.
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+12 / 27
+
+Phase 1: Submission - 03.12.2025
+Submission via ILIAS 2 .
+Scenario 1: animation of the 3D simulation with a reasonable temporal resolution.
+Scenario 2: your custom data set file; the name should contain the number of used bodies.
+Scenario 1 & 2: image of the last time step created via ParaView including an energy plot (kinetic,
+potential, and total energies) and scenario1/2_save.csv files with the end states (name, mass,
+positions, velocities) of the simulations.
+The ParaView specific .pvd and .vtp files must not be submitted!
+Diagrams with explanations regarding the runtimes (see next slide).
+One file, submission.sh, containing the following information ( ${} replaced):
+#!/bin/sh
+git clone ${REPOSITORY_URL} ${GROUP_NAME}
+cd ${GROUP_NAME} || exit
+git checkout ${COMMIT_HASH}
+The commit must contain the code to be evaluated as well as a README.md file describing all
+necessary steps to build and run your code.
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+13 / 27
+
+Phase 1: Performance Analysis
+
+Diagram of the runtimes of the code fixing the number of MPI nodes and OpenMP threads and
+using different numbers of bodies.
+Diagram of the runtimes of the code fixing the number of MPI nodes and varying the number of
+OpenMP threads (e.g., via export OMP_NUM_THREADS=N ) for a fixed problem size.
+Diagram of the runtimes of the code fixing the number of OpenMP threads and varying the
+number of MPI nodes for a fixed problem size.
+Diagram displaying the runtime and the summed up distances to a very small θ using different
+values for θ.
+Additional: each diagram must contain a possible explanation for the displayed behavior!
+Note: use suitable scenarios for all diagrams.
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+14 / 27
+
+Phase 1: Competitions
+Two competitions:
+Which group produces the prettiest simulation animation for scenario 1?
+How to best display the vastly different body sizes in ParaView?
+Added body textures?
+Camera movement?
+Which group can simulate the most bodies in the available time? (scenario 2)
+Add your runtime and number of bodies to the Nextcloud table 2
+At the end of phase 1, the runtimes and number of bodies will be verified by us.
+Real simulation without tricks (e.g., it is not allowed to simply output pre-calculated time
+steps!).
+
+$
+
+The winners of each competition will receive a small reward!
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+15 / 27
+
+Phase 2: Goal
+
+?
+$ Everyone can do a custom project on his own based on the code of phase 1.
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+16 / 27
+
+Phase 2: Goal
+
+[1]
+
+[2]
+
+?
+
+[3]
+
+[4]
+
+$ Everyone can do a custom project on his own based on the code of phase 1.
+Image Sources:
+[1]: https://hpx-docs.stellar-group.org/latest/html/index.html
+[2]: https://store.nvidia.com/de-de/geforce/store/?page=1&limit=9&locale=de-de
+[3]: https://en.wikipedia.org/wiki/Nice_model
+[4]: https://en.wikipedia.org/wiki/Saturn
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+16 / 27
+
+Phase 2: Goal
+Extend your code of phase 1 by an individual project, possible examples are:
+code acceleration using GPUs (e.g., via CUDA, OpenCL, Kokkos, or SYCL)
+replacing MPI with another framework for distributed computing like HPX
+add more physics (e.g., collision detection for simulating the Kessler syndrome)
+implementing more efficient algorithms (e.g., Fast Multipole Methods)
+lifting the simplification that every node saves all bodies
+→ each node only knows about a subset of all bodies (needs load balancing)
+new simulation scenarios (e.g., close-up simulation of Saturn including its rings, the Oort Cloud
+with Nemesis, the Nice model, or the “galaxy far, far away”)
+...
+
+Restrictions: It must have something to do with our overall parallelism topic and it
+must be different from your group members’ projects!
+$
+
+Each project must be approved by us, i.e., simply send us an email with 2-3
+sentences describing your idea before you start working on it.
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+17 / 27
+
+Phase 2: Submission - 04.02.2026
+
+Submission via ILIAS 2 .
+A submission.sh file as for phase 1 with adjusted placeholders and commit hash.
+A .pdf describing your project idea, implementation, and possible results on at least 5 pages
+excluding the title page and possible references
+All supplementary files for your individual project (e.g., simulation data sets for a new scenario or
+new runtime diagrams).
+The LATEX template 2 can be found in ILIAS.
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+18 / 27
+
+Phase 2: Presentation - TBA
+
+15-20 min presentation + 5 min Q&A per student.
+The slides must be uploaded in ILIAS 2 .
+Phase 2 will be the crucial part for your grade where this presentation is a major part of! The
+results from phase 1 play only a minor role in grading!
+The slides should contain all your results of phase 2.
+They should also contain the problems you encountered during phase 2.
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+19 / 27
+
+General Submission Guidelines
+
+For each phase exactly one *.zip or *.tar.gz archive must be uploaded to ILIAS 2 with the
+content corresponding to the respective phase.
+PhasePhasenumber followed by the family name (of all group members), e.g.,
+Phase1_Name1_Name2_Name3.tar.gz.
+Each file in the archive must contain the name (of all group members).
+The submission must be compilable and executable on a normal Linux command line on one of
+our machines, i.e., no IDE specific build scripts are allowed!
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+20 / 27
+
+GitLab
+
+After applying for our hardware and receiving an account, this account can also be used to login
+to our GitLab server 2 .
+For phase 1, you get one private repository per submission group, for phase 2, one fork of the
+phase 1 repository per student.
+Each repository must have one README file containing all necessary information on how to compile
+and execute your code.
+An example C++ & CMake repository 2 with small MPI + OpenMP code snippets can also be
+found in our GitLab.
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+21 / 27
+
+CI via GitLab
+
+You should at least have 10 useful test cases and a test coverage of at least 80 %!
+Install a GitLab runner on your machine and register a runner for your repository/fork.
+Install instructions 2 for a GitLab runner.
+GitLab runner as docker service as shown in the SSE lecture 2 .
+The runner should support the docker executor and should be able to run Linux images.
+Add a GitLab pipeline status badge to the project that is based on your pipeline and the main
+branch.
+
+If you cannot add such a runner on your machine, please email one of us with the
+registration token and your GitLab username. We will then add a runner to your
+repository.
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+22 / 27
+
+Allowed Software
+You are allowed to use any third-party library that does not solve a significant part of your project
+(like converting the orbital elements to state vectors, performing the actual simulation, writing the
+ParaView output, etc.).
+If you are not sure if you are allowed to use a library, feel free to contact us via email or ILIAS.
+Utility libraries, however, are allowed and we recommend the usage of the following:
+any command line parser library (e.g., cxxopts 2 )
+the C++ formatting library {fmt} 2
+Note: you must provide installation instructions for every library you use! Or better use
+something like CMake’s FetchContent_Declare to install it if possible automatically.
+Another way to install third-party libraries without the need for root privileges is spack 2 .
+Any C++ standard from C++17 and upwards is allowed.
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+23 / 27
+
+General Recommendations and Remarks
+Your simulation should include some sort of progress indication (e.g., a terminal output each 10 %
+of the simulation).
+Use a C++ IDE (e.g., Visual Studio (Code) or CLion) and their tools like profiler, debugger,
+auto-formatting, linter, etc.
+Use an automated build system, preferable CMake 2 .
+Document your code (for you and for us!), e.g., via Doxygen 2 .
+The installation and usage of your program as well as its verification should be as easy as possible.
+Test your program on our target Linux system simcl1.
+One of the main goals of this lab course is to encourage working independently, however, if
+questions arise, feel free to ask them in the ILIAS forum 2 .
+The easiest way to determine the total runtime of your code is to use the Linux time utility:
+time ./simulate --file data.csv --dt 1h --t_end 1y --vs 2d --theta 1.05
+Start to work on phase 1 and phase 2 soon enough!
+Secret tip: MIT’s “The Missing Semester of Your CS Education” 2
+When submitting something to phase 1, you start the examination, thus you cannot withdraw
+anymore
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+24 / 27
+
+Time-Management Phase 1:
+Think about a suitable time schedule: when should we implement what.
+For a successful Phase 1, we suggest the following rough schedule:
+1st week project-setup, IO, and conversion from keplerian orbital elements to cartesian
+state vectors
+2nd week implement the naive approach to get familiar with the n-body problem (not
+needed for the final submission)
+meeting
+3rd week implement the Barnes-Hut algorithm
+4th week paralleize your implementation using MPI + OpenMP
+meeting
+5th week further optimize and benchmark your code
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+25 / 27
+
+On a Final Note
+
+The simulation is greatly simplified!
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+26 / 27
+
+On a Final Note
+
+The simulation is greatly simplified!
+Many physical effects or properties are ignored or only roughly estimated:
+rotational forces, tidal forces, radiation, magnetic fields, etc.
+various value approximations, mainly for the asteroids’ masses
+shape of the body (assumed to be spherical)
+...
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+26 / 27
+
+On a Final Note
+
+The simulation is greatly simplified!
+Many physical effects or properties are ignored or only roughly estimated:
+rotational forces, tidal forces, radiation, magnetic fields, etc.
+various value approximations, mainly for the asteroids’ masses
+shape of the body (assumed to be spherical)
+...
+
+$
+
+Nevertheless, it is good enough for a stable simulation of the whole of our solar
+system including the sun, planets, dwarf planets, moons, and major asteroids!
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+26 / 27
+
+Important Dates and Deadlines
+15.10.2025 Kick-off
+22.10.2025 Deadline Group Formation
+05.11.2025 First Meeting Phase 1
+19.11.2025 Second Meeting Phase 1
+03.12.2025 Deadline Phase 1
+07.01.2026 First Meeting Phase 2
+21.01.2026 Second Meeting Phase 2
+04.02.2026 Deadline Phase 2
+TBA Final Presentations
+$
+
+Do not forget to register for our lab course in C@MPUS 2 !
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+27 / 27
+
+Bonus Material
+▶ Target System
+▶ SLURM
+▶ Theory
+▶ Simulation Data
+▶ Value Approximation
+
+▶ Keplerian Orbital Elements
+▶ Parallelization
+▶ Visualization via ParaView
+▶ Simulation
+▶ Important Deadlines
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+1 / 53
+
+Bonus Material: Target System
+
+▶ Target System
+– Connecting to simcl1
+▶ SLURM
+▶ Theory
+– Barnes-Hut
+– Time Stepping Method
+– Complete Simulation
+▶ Simulation Data
+▶ Value Approximation
+
+▶ Keplerian Orbital Elements
+– Definition
+– Conversion to state vectors
+▶ Parallelization
+▶ Visualization via ParaView
+– .pvd and .vtp Files
+– ParaView
+▶ Simulation
+– Validation
+▶ Important Deadlines
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+2 / 53
+
+Target System: simcl1 - Hardware
+simcl1 is a small cluster consisting of one login node and 4 compute nodes.
+Attention: do not perform any calculations on the login node!
+Available hardware per compute node:
+dual-socket AMD EPYC 9274F 24-Core @ 4.05GHz 2 CPUs
+48 physical cores
+96 hyper threads
+2 sockets
+384 GiB DDR5 RAM
+1.5 TB /data/scratch space (not shared across nodes of the cluster)
+$ If you want to use the /scratch space instead of your $HOME directory, you must create the
+/data/scratch/FaPra/${GROUP_NAME} custom directory and delete it afterwards!
+inter-node connection via 10 GB Ethernet
+nodes 1 and 2 contain an NVIDIA A30 GPU each
+node 3 contains an AMD Mi210 GPU
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+3 / 53
+
+Target System: simcl1 - Connecting to the Cluster - 1
+First login to our server:
+1
+
+ssh ${USERNAME}@ipvslogin.informatik.uni-stuttgart.de
+
+2 You will be prompted to input your password.
+3 Change your initial password: See passwd and follow the displayed instructions. This must be
+
+done during your first login.
+4 Disconnect from the server by either typing exit or using Strg + d.
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+4 / 53
+
+Target System: simcl1 - Connecting to the Cluster - 1
+First login to our server:
+1
+
+ssh ${USERNAME}@ipvslogin.informatik.uni-stuttgart.de
+
+2 You will be prompted to input your password.
+3 Change your initial password: See passwd and follow the displayed instructions. This must be
+
+done during your first login.
+4 Disconnect from the server by either typing exit or using Strg + d.
+
+Connecting to the simcl1 cluster’s login node using an ssh key:
+1 Generate a new ssh key pair 2 (if none already exists).
+2 Copy your public ssh key to our login server via:
+
+ssh-copy-id -i ~/.ssh/id_rsa ${USERNAME}@ipvslogin.informatik.uni-stuttgart.de
+Note: you will be prompted to enter your passwords.
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+4 / 53
+
+Target System: simcl1 - Connecting to the Cluster - 2
+3 Add the following lines to your ˜/.ssh/config file (on your local machine):
+
+host ipvslogin
+ForwardAgent yes
+hostname ipvslogin.informatik.uni-stuttgart.de
+user ${USERNAME}
+IdentityFile ~/.ssh/id_rsa
+host simcl1
+ForwardAgent yes
+ProxyJump ipvslogin
+hostname
+user ${USERNAME}
+IdentityFile ~/.ssh/id_rsa
+4 Now you can login to simcl1 by simply using: ssh simcl1
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+5 / 53
+
+Bonus Material: SLURM
+
+▶ Target System
+– Connecting to simcl1
+▶ SLURM
+▶ Theory
+– Barnes-Hut
+– Time Stepping Method
+– Complete Simulation
+▶ Simulation Data
+▶ Value Approximation
+
+▶ Keplerian Orbital Elements
+– Definition
+– Conversion to state vectors
+▶ Parallelization
+▶ Visualization via ParaView
+– .pvd and .vtp Files
+– ParaView
+▶ Simulation
+– Validation
+▶ Important Deadlines
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+6 / 53
+
+SLURM Workload Manager
+The most important SLURM commands are:
+sinfo
+list available nodes including their operational state
+squeue
+list running or pending jobs
+scancel JOB_ID
+cancel to job identified by JOB_ID and remove it from the queue
+srun --pty bash
+start an interactive session on one node
+srun -N X ./simulate [OPTIONS]
+run your simulation on X compute nodes in parallel
+sbatch -N X -n X --wrap "./simulate [OPTIONS]"
+queue your simulation on X compute nodes in parallel for future execution
+For more information, e.g., using sbatch with a script instead of --wrap , see the
+official SLURM homepage 2 .
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+7 / 53
+
+⃗v 1
+
+Bonus Material: Theory
+⃗a 1,2
+
+⃗v3
+
+1
+
+⃗a 3,
+
+⃗r1
+
+⃗v2
+
+3
+
+⃗r 2
+
+▶ Keplerian Orbital Elements
+– Definition
+– Conversion to state vectors
+▶ Parallelization
+▶ Visualization via ParaView
+– .pvd and .vtp Files⃗a
+3,2
+m3
+– ParaView
+▶ Simulation
+– Validation
+▶ Important
+Deadlines
+⃗r3
+
+⃗a 1,
+
+▶ Target System
+– Connecting to simcl1
+▶ SLURM
+⃗a 2,1
+m2
+▶ Theory⃗a2,3
+– Barnes-Hut
+– Time Stepping Method
+– Complete Simulation
+▶ Simulation Data
+▶ Value Approximation
+
+m1
+
+(0, 0, 0)
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+8 / 53
+
+Theory: Basic Idea of N-Body Simulations
+The goal of an n-body simulation is to establish equations of motion for each body.
+⃗v 1
+
+m1
+⃗a 1,2
+
+⃗a 3,
+
+⃗a 2,1
+⃗a2,3
+
+1
+
+⃗r1
+
+⃗a3,2
+
+⃗v3
+
+3
+
+⃗v2
+
+⃗a 1,
+
+m2
+
+m3
+
+⃗r 2
+⃗r3
+
+(0, 0, 0)
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+9 / 53
+
+Theory: Naive Formulation of an N-Body Simulation Problem
+Each body i with its mass mi and position vector ⃗ri experiences the force ⃗ai from all
+other bodies according to Newton’s law of universal gravitation:
+⃗ai =
+
+X
+i̸=j
+
+Gmj
+
+⃗rj − ⃗ri
+3
+
+(∥⃗rj − ⃗ri ∥22 + ϵ2 ) 2
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+10 / 53
+
+Theory: Naive Formulation of an N-Body Simulation Problem
+Each body i with its mass mi and position vector ⃗ri experiences the force ⃗ai from all
+other bodies according to Newton’s law of universal gravitation:
+⃗ai =
+
+X
+i̸=j
+
+Gmj
+
+⃗rj − ⃗ri
+3
+
+(∥⃗rj − ⃗ri ∥22 + ϵ2 ) 2
+3
+
+m
+gravitational constant: G = 6.674 30 × 10−11 kg·s
+2
+
+The physical units of G do not reflect the units used in the data sets:
+distance in astronomical units: 1 AU = 1.495 978 706 91 × 1011 m
+time in days: 1 d = 86 400 s
+Note: the correctly scaled G should be calculate in your program!
+softening factor: ϵ = 1 × 10−11 to prevent collisions between two bodies
+∥∥22 : squared Euclidean distance
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+10 / 53
+
+Theory: Energy of the System
+kinetic energy: EK =
+
+P1
+2
+
+mi ∥⃗vi ∥22
+
+i
+
+potential energy: EP = −
+
+P Gmi mj
+i<j
+
+∥⃗rj −⃗ri ∥2
+
+sum of the energies in the system: ET = EK + EP
+ET must be “constant” in a stable simulation (conservation of energy)!
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+11 / 53
+
+Theory: Energy of the System
+kinetic energy: EK =
+
+P1
+2
+
+mi ∥⃗vi ∥22
+
+i
+
+potential energy: EP = −
+
+P Gmi mj
+i<j
+
+∥⃗rj −⃗ri ∥2
+
+sum of the energies in the system: ET = EK + EP
+ET must be “constant” in a stable simulation (conservation of energy)!
+
+The Virial Equilibrium:
+2 · EK
+≈ 1.0
+|EP |
+as a dynamic equilibrium state on a timescale comparable to a few times the typical
+time needed for a body to cross the system.
+Question: What happens if the result is > 1.0 or < 1.0?
+See: http://www.scholarpedia.org/article/N-body_simulations_(gravitational)
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+11 / 53
+
+Theory: Barnes-Hut Algorithm to Speed Up the Simulation
+
+approximation
+
+Combine bodies that are far enough away from pseudo-bodies to reduce the number of
+necessary force calculations.
+
+See: Josh Barnes and Piet Hut: A hierarchical O(N log N) force-calculation algorithm (1986)
+(DOI: https://doi.org/10.1038/324446a0)
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+12 / 53
+
+Theory: Barnes-Hut - Example: Quadtree
+Use pseudo-bodies to calculate
+the forces if:
+edge length
+<θ
+d⃗
+2
+
+edge length
+
+d⃗
+
+naive: 14 force calculations
+Barnes-Hut: 8 force calculations
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+13 / 53
+
+Theory: Barnes-Hut - Tree Node
+Each node of the octree (extension of the quadtree for the 3-dimensional space) has to
+save the following information:
+edge length of the octree-octant
+sum of the masses of all bodies in the octant: moct =
+
+P
+
+mi
+
+P i
+mi⃗ri
+center of mass of all bodies i in the octant: ⃗coct = Pi
+i
+
+mi
+
+all children of the octant
+
+Each leaf may only contain a single body!
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+14 / 53
+
+Theory: Barnes-Hut - Update the Accelerations ⃗ai
+1: procedure UpdateAcceleration(body, node)
+
+calculate direction vector d⃗ between body and the center of mass of node
+3:
+if pseudo-body can be used ∨ node is leaf then
+4:
+update acceleration of ⃗abody
+5:
+else
+6:
+for each child of node do
+7:
+UpdateAcceleration(body, child)
+8:
+end for
+9:
+end if
+10: end procedure
+2:
+
+Question:
+Is it also possible to speed up the force calculations using the Barnes-Hut tree?
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+15 / 53
+
+Theory: Leapfrog Integration
+The leapfrog integration, a 2nd order time step method, as a combination of the two
+variants of the symplectic Euler method (SE), is used to advance from the time step k
+to the next time step k + 1:
+⃗v k+ 2
+1
+⃗rk+ 2
+
+(
+
+⃗rk+1 = ⃗rk+ 2 + ⃗v k+ 2 ∆t
+2
+1
+⃗v k+1 = ⃗v k+ 2 + ⃗ak+1 ∆t
+2
+
+(SE1)
+
+(SE2)
+
+1
+
+(
+
+= ⃗v k + ⃗ak ∆t
+2
+1
+= ⃗rk + ⃗v k+ 2 ∆t
+2
+1
+
+1
+
+See: O. Buneman: Time-Reversible Difference Procedures (1967)
+(DOI: https://doi.org/10.1016/0021-9991(67)90056-3)
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+16 / 53
+
+Theory: A Complete Simulation
+P
+1: adjust initial velocities: ⃗
+ui =
+
+vj
+j mj ⃗
+
+P
+
+j mj
+
+; ⃗vi = ⃗vi − ⃗ui
+
+2: update accelerations ⃗
+ai
+3: visualize initial state
+4: while simulation not terminated yet do
+
+perform leapfrog integration step
+if time step should be visualized then
+7:
+visualize time step
+8:
+end if
+9:
+update time step
+10: end while
+11: Save final state of the simulation as .csv file (name + mass + positions + velocities)
+5:
+6:
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+17 / 53
+
+Bonus Material: Simulation Data
+
+▶ Target System
+– Connecting to simcl1
+▶ SLURM
+▶ Theory
+– Barnes-Hut
+– Time Stepping Method
+– Complete Simulation
+▶ Simulation Data
+▶ Value Approximation
+
+▶ Keplerian Orbital Elements
+– Definition
+– Conversion to state vectors
+▶ Parallelization
+▶ Visualization via ParaView
+– .pvd and .vtp Files
+– ParaView
+▶ Simulation
+– Validation
+▶ Important Deadlines
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+18 / 53
+
+The Simulation Data
+Two data sets given in ILIAS 2 :
+Planets, dwarf planets, and (named) moons (feel free to add the data of the remaining moons if
+you can find them and let us know!) in our solar system.
+$ This data can be used for development, debugging, and verification.
+The asteroid data used in scenario 1.
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+19 / 53
+
+The Simulation Data
+Two data sets given in ILIAS 2 :
+Planets, dwarf planets, and (named) moons (feel free to add the data of the remaining moons if
+you can find them and let us know!) in our solar system.
+$ This data can be used for development, debugging, and verification.
+The asteroid data used in scenario 1.
+
+More asteroid data for scenario 2 can be downloaded using NASA Jet Propulsion
+Laboratory’s (JPL) Small-Body Database 2 :
+select desired orbit class(es)
+add orbit constraints: e.g., albedo and diameter must be defined (Physical Parameter Fields)
+select necessary Fields (for the name use the IAU name field)
+
+This allows you to generate nearly arbitrarily large data sets using real-world data:
+≈ 140 000 asteroids with defined albedo and diameter and over one million asteroids
+in total.
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+19 / 53
+
+The Simulation Data - Format
+You need to be able to parse the following .csv file:
+e,a,i,om,w,ma,epoch,H,albedo,diameter,class,name,mass,central_body
+0.2056302515978038,0.3870982252718477,7.005014362233553,48.33053877672862,29.12427943500334,
+,→ 172.7497133441682,2451544.5,,,,PLA,Mercury,3.301011e+23,Sun
+.2227328427416296,1.4581505451557,10.82795835269297,304.2910556026917,178.9325148860407,
+,→ 358.8212586092838,2459800.5,10.31,0.25,16.84,AMO,Eros,,
+
+e,a,i,om,w,ma,epoch : as part of the Keplerian orbital elements.
+H,albedo,diameter,mass : to estimate the mass of a body if not given.
+class : the orbital class of the body.
+name : the IAU name 2 of the body.
+central_body : the name of the central body.
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+20 / 53
+
+The Simulation Data - General Remarks
+
+Independent of the used JPL asteroid data set, the planets and moon data set must always be
+included in your simulation!
+Be aware that the angles are given in degrees and not in radians.
+Be aware that some bodies may appear multiple times (e.g., Pluto and its moons) and you have
+to ensure that these bodies are only used once in the actual simulation!
+All data must be saved and processed using double precision (FP64, double ) floating point
+types.
+Attention: The Sun/Sol (with the reference mass 1.988 47 × 1030 kg and epoch 2451544.5 JD)
+must always be manually added at the coordinate’s origin since it is impossible to specify its
+orbital elements with respect to itself.
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+21 / 53
+
+Bonus Material: Value Approximation
+
+albedo diameter
+mass
+Orbital Elements
+▶ Target System
+?
+? ▶ –Keplerian
+?
+Definition
+– Connecting to simcl1
+– Conversion to state vectors
+▶ SLURM
+0.45
+1.57
+▶ Parallelization ?
+▶ Theory
+▶ Visualization via ParaView
+– Barnes-Hut
+– .pvd and .vtp?
+Files
+0.02
+?
+– Time Stepping Method
+– ParaView
+– Complete Simulation
+13
+▶ Simulation
+0.5
+1.96
+2.0
+×
+10
+▶ Simulation Data
+– Validation
+▶ Value Approximation
+▶ Important Deadlines
+?
+?
+1.095 49 × 1021
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+22 / 53
+
+Value Approximation
+
+Some values or columns may not be present and, therefore, must be approximated:
+the mass column does not exist in the JPL data sets: it must be estimated using the asteroid’s
+diameter and geometric albedo.
+If no albedo is given, approximate it using the asteroid’s orbit class.
+If no diameter is given, approximate it using the asteroid’s absolute magnitude H and geometric
+albedo.
+The central_body column does not exist in the JPL data sets: by definition, the central_body
+of all asteroids is the Sun/Sol.
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+23 / 53
+
+Value Approximation - Geometric Albedo
+Approximate the assumed geometric albedo using random number distributions based
+on the asteroid’s orbit class:
+AMO (Amor): [0.450, 0.550]
+
+OMB (Outer Main-belt): [0.197, 0.5]
+
+APO (Apollo): [0.450, 0.550]
+
+CEN (Centaur): [0.450, 0.750]
+
+ATE (Aten): [0.450, 0.550]
+
+TJN (Jupiter Trojans): [0.188, 0.124]
+
+IEO (Interior Earth Obj.): [0.450, 0.550]
+
+TNO (TransNeptunian Obj.): [0.022, 0.130]
+
+MCA (Mars-crossing): [0.450, 0.550]
+
+AST (Asteroid): [0.450, 0.550]
+
+IMB (Inner Main-belt): [0.030, 0.103]
+
+PAA (Parabolic): [0.450, 0.550]
+
+MBA (Main-belt): [0.097, 0.203]
+
+HYA (Hyperbolic): [0.450, 0.550]
+
+Note: These are just very rough estimates, if you find more accurate estimates feel free
+to use them and let us know!
+
+See: https://pdssbn.astro.umd.edu/data_other/objclass.shtml
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+24 / 53
+
+Value Approximation - Geometric Albedo
+Approximate the assumed geometric albedo using random number distributions based
+on the asteroid’s orbit class:
+AMO (Amor): [0.450, 0.550]
+
+OMB (Outer Main-belt): [0.197, 0.5]
+
+APO (Apollo): [0.450, 0.550]
+
+CEN (Centaur): [0.450, 0.750]
+
+ATE (Aten): [0.450, 0.550]
+
+TJN (Jupiter Trojans): [0.188, 0.124]
+
+IEO (Interior Earth Obj.): [0.450, 0.550]
+
+TNO (TransNeptunian Obj.): [0.022, 0.130]
+
+MCA (Mars-crossing): [0.450, 0.550]
+
+AST (Asteroid): [0.450, 0.550]
+
+IMB (Inner Main-belt): [0.030, 0.103]
+
+PAA (Parabolic): [0.450, 0.550]
+
+MBA (Main-belt): [0.097, 0.203]
+
+HYA (Hyperbolic): [0.450, 0.550]
+
+Note: These are just very rough estimates, if you find more accurate estimates feel free
+to use them and let us know!
+We also added four new orbit classes (for a better ParaView output):
+STA (Star): the Sun/Sol
+
+DWA (Dwarf Planets): Ceres, Pluto, Eris, . . .
+
+PLA (Planets): Earth, Mars, . . .
+
+SAT (Satellites (Moons)): Luna, Titan, . . .
+
+See: https://pdssbn.astro.umd.edu/data_other/objclass.shtml
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+24 / 53
+
+Value Approximation - Diameter
+
+Approximate the diameter d of an asteroid given its assumed geometric albedo and
+absolute magnitude H using:
+d = 1329 · albedo−0.5 · 10−0.2H
+
+[km]
+
+See: B. Carry: Density of asteroids (2012)
+(DOI: https://doi.org/10.1016/j.pss.2012.03.009)
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+25 / 53
+
+Value Approximation - Mass
+Approximate the density ρ of an asteroid given its assumed geometric albedo based on
+the three main asteroid categories:
+C-type (chondrite): most common, probably consist of clay and silicate rocks;
+assumption: albedo < 0.1 → ρ = 1.38 g/cm3
+S-type (“stony”): made up of silicate materials and nickel-iron;
+assumption: 0.1 ≤ albedo ≤ 0.2 → ρ = 2.71 g/cm3
+M-type (nickel-iron): metallic;
+assumption: albedo > 0.2 → ρ = 5.32 g/cm3
+
+See: https://solarsystem.nasa.gov/asteroids-comets-and-meteors/asteroids/in-depth/
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+26 / 53
+
+Value Approximation - Mass
+Approximate the density ρ of an asteroid given its assumed geometric albedo based on
+the three main asteroid categories:
+C-type (chondrite): most common, probably consist of clay and silicate rocks;
+assumption: albedo < 0.1 → ρ = 1.38 g/cm3
+S-type (“stony”): made up of silicate materials and nickel-iron;
+assumption: 0.1 ≤ albedo ≤ 0.2 → ρ = 2.71 g/cm3
+M-type (nickel-iron): metallic;
+assumption: albedo > 0.2 → ρ = 5.32 g/cm3
+Approximate the mass of the asteroid using its presumed density ρ and its diameter d
+assuming a spherical shape via (note: pay attention to the physical units!):
+4
+m= π·
+3
+
+ 3
+
+d
+2
+
+·ρ
+
+[kg]
+
+See: https://solarsystem.nasa.gov/asteroids-comets-and-meteors/asteroids/in-depth/
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+26 / 53
+
+Bonus Material: Keplerian Orbital Elements
+
+▶ Target System
+– Connecting to simcl1
+▶ SLURM
+▶ Theory
+– Barnes-Hut
+– Time Stepping Method
+– Complete Simulation
+▶ Simulation Data
+▶ Value Approximation
+
+Ω
+
+ν
+▶ Keplerian
+Orbital Elements
+– Definition
+– Conversion to state vectors
+ω
+▶ Parallelization
+▶ Visualization via ParaView
+à
+– .pvd and .vtp Files
+– ParaView
+▶ Simulation
+–i Validation
+▶ Important Deadlines
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+27 / 53
+
+Phase 1.3: Orbital Elements to Orbital State Vectors
+
+For our n-body simulation, we need the two Cartesian vectors for each body: the position vector ⃗r
+and the velocity vector ⃗v .
+They are also called orbital state vectors.
+In astronomy the Kepler orbit is used more often to describe the mechanics of a celestial body.
+They are also called Keplerian orbital elements.
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+28 / 53
+
+Phase 1.3: Orbital Elements to Orbital State Vectors
+
+For our n-body simulation, we need the two Cartesian vectors for each body: the position vector ⃗r
+and the velocity vector ⃗v .
+They are also called orbital state vectors.
+In astronomy the Kepler orbit is used more often to describe the mechanics of a celestial body.
+They are also called Keplerian orbital elements.
+
+$
+
+Since the data is given using the orbital elements, we must convert them to their
+respective orbital state vectors before we can use them in our simulation.
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+28 / 53
+
+Orbital Elements - Visualization: Shape and Size of the Ellipsis
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+29 / 53
+
+Orbital Elements - Visualization: Shape and Size of the Ellipsis
+
+e=0
+
+e = 0.66
+
+eccentricity e
+shape of the ellipsis (elongation compared to a circle)
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+29 / 53
+
+Orbital Elements - Visualization: Shape and Size of the Ellipsis
+
+a
+
+e=0
+
+a
+
+e = 0.66
+
+eccentricity e
+shape of the ellipsis (elongation compared to a circle)
+semi-major axis a [AU]
+one-half of the largest diameter
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+29 / 53
+
+Orbital Elements - Visualization
+
+à
+
+reference direction à:
+for heliocentric orbits also known as “First Point of Aries”
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+30 / 53
+
+Orbital Elements - Visualization
+
+à
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+30 / 53
+
+Orbital Elements - Visualization
+
+à
+i
+
+inclination i [rad]
+vertical tilt of the ellipsis with respect to the reference plane, e.g.:
+0 rad = 0◦ orbital plane same as reference plane
+1.5708 rad = 90◦ orbital plane perpendicular to reference plane
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+30 / 53
+
+Orbital Elements - Visualization
+
+à
+i
+
+ascending node :
+point where the orbiting body moves north through the reference plane
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+30 / 53
+
+Orbital Elements - Visualization
+
+Ω
+
+à
+i
+
+longitude of the ascending node Ω [rad]
+the angle from the reference direction to the direction of the ascending node;
+measured counterclockwise
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+30 / 53
+
+Orbital Elements - Visualization
+
+Ω
+
+ω
+à
+i
+
+argument of periapsis ω [rad]
+angle from the body’s ascending node to its periapsis in the direction of motion, e.g.:
+0 rad the orbiting body has its closest approach to the central body at the
+same moment it crosses the reference frame from south to north
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+30 / 53
+
+Orbital Elements - Visualization
+
+ν
+
+Ω
+
+ω
+à
+i
+
+true anomaly ν [rad] at epoch t0 [JD]:
+angle between the direction of periapsis and the position of the orbiting body at epoch t0
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+30 / 53
+
+Orbital Elements - Visualization
+
+ν
+
+Ω
+
+ω
+à
+i
+
+mean anomaly M0 [rad] at epoch t0 [JD]
+the angular distance from the pericenter which a fictitious body would have if it
+moved in a circular orbit, with constant speed, in the same orbital period as the
+actual body in its elliptical orbit
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+30 / 53
+
+Orbital Elements - The Six Keplerian Elements (Overview)
+eccentricity e
+shape of the ellipsis (elongation compared to a circle)
+semi-major axis a [AU]
+one-half of the largest diameter
+inclination i [rad]
+vertical tilt of the ellipsis with respect to the reference plane
+longitude of the ascending node Ω [rad]
+the angle from the reference direction to the direction of the ascending node
+argument of periapsis ω [rad]
+angle from the body’s ascending node to its periapsis in the direction of motion
+mean anomaly M0 [rad] at epoch t0 [JD]
+the angular distance from the pericenter which a fictitious body would have if it
+moved in a circular orbit, with constant speed, in the same orbital period as the
+actual body in its elliptical orbit
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+31 / 53
+
+Orbital State Vectors - Cartesian Vectors
+
+position ⃗r [AU]
+the position of the body in the reference frame, ⃗r ∈ R3
+velocity ⃗v [ AU
+d ]
+the velocity of the body in the same reference frame, ⃗v ∈ R3
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+32 / 53
+
+Convert Orbital Elements to Orbital State Vectors - 1
+1 Calculate M (t):
+
+µ
+a3
+where µ = GM is the standard gravitational parameter of the central body and t the Sun’s/Sol’s
+reference epoch at 2451544.5 JD (midnight on January 1, 2000)
+(note: take care of the correct units!).
+
+q
+
+M (t) = M0 + (t − t0 )
+
+2 Solve Kepler’s equation M (t) = E(t) − e sin E(t) for the eccentric anomaly E(t) with a
+
+numerical method like Newton-Raphson:
+E0 (t) = M (t)
+Ej+1 (t) = Ej (t) −
+
+Ej (t) − e sin Ej (t) − M (t)
+1 − e cos Ej (t)
+
+using a suitable stopping criterion (e.g., a fixed number of 30 iterations).
+See: https://downloads.rene-schwarz.com/download/M001-Keplerian_Orbit_Elements_to_Cartesian_
+State_Vectors.pdf
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+33 / 53
+
+Convert Orbital Elements to Orbital State Vectors - 2
+3 Calculate the true anomaly ν(t):
+
+
+
+√
+
+ν(t) = 2 · arctan 2
+
+1 + e sin
+
+E(t) √
+E(t)
+, 1 − e cos
+2
+2
+
+
+
+4 Calculate the distance to the central body:
+
+rc (t) = a(1 − e cos E(t))
+5 Calculate the position ⃗
+o(t) and velocity ⃗o˙ (t) vectors in the orbital frame:
+
+cos ν(t)
+sin ν(t)
+0
+
+
+
+!
+
+⃗o(t) = rc (t)
+
+,
+
+
+
+√
+− sin E(t)
+µa √
+ 1 − e2 cos E(t)
+⃗o˙ (t) =
+rc (t)
+0
+
+See: https://downloads.rene-schwarz.com/download/M001-Keplerian_Orbit_Elements_to_Cartesian_
+State_Vectors.pdf
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+34 / 53
+
+Convert Orbital Elements to Orbital State Vectors - 3
+
+6 Transform ⃗
+o(t) and ⃗o˙ (t) to the inertial frame in bodycentric rectangular coordinates ⃗r(t) and ⃗r˙ (t)
+
+using the matrix R:
+R=
+
+cos ω cos Ω − sin ω cos i sin Ω
+cos ω sin Ω + sin ω cos i cos Ω
+sin ω sin i
+⃗r(t) = R · ⃗o(t),
+
+−(sin ω cos Ω + cos ω cos i sin Ω)
+cos ω cos i cos Ω − sin ω sin Ω
+cos ω sin i
+
+0
+0
+0
+
+!
+
+⃗r˙ (t) = R · ⃗o˙ (t)
+
+7 Update position and velocity to be relative to its central body cb:
+
+⃗r(t) = ⃗r(t) + ⃗rcb (t),
+
+⃗r˙ (t) = ⃗r˙ (t) + ⃗r˙cb (t)
+
+See: https://downloads.rene-schwarz.com/download/M001-Keplerian_Orbit_Elements_to_Cartesian_
+State_Vectors.pdf
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+35 / 53
+
+Bonus Material: Parallelization
+
+▶ Target System
+– Connecting to simcl1
+▶ SLURM
+▶ Theory
+– Barnes-Hut CPU 4
+– Time Stepping Method
+– Complete Simulation
+▶ Simulation Data
+▶ Value Approximation
+CPU 3
+
+CPU▶0 Keplerian Orbital Elements
+
+– Definition
+– Conversion to state vectors
+▶ Parallelization
+▶ Visualization via ParaView
+CPU
+– .pvd and .vtp
+Files1
+– ParaView
+▶ Simulation
+– Validation
+▶ Important Deadlines
+CPU 2
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+36 / 53
+
+A Complete Simulation
+P
+1: adjust initial velocities: ⃗
+ui =
+
+vj
+j mj ⃗
+
+P
+
+j mj
+
+; ⃗vi = ⃗vi − ⃗ui
+
+2: update accelerations ⃗
+ai
+3: visualize initial state
+4: while simulation not terminated yet do
+
+perform leapfrog integration step
+if time step should be visualized then
+7:
+visualize time step
+8:
+end if
+9:
+update time step
+10: end while
+11: Save final state of the simulation as .csv file (name + mass + positions + velocities)
+5:
+6:
+
+Question: What can and should be parallelized?
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+37 / 53
+
+Parallelization
+
+CPU 0
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+Normal:
+1 core
+
+38 / 53
+
+Parallelization
+
+CPU 0
+
+Normal:
+1 core
+OpenMP:
+4 cores (8 HT)
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+38 / 53
+
+Parallelization
+Normal:
+1 core
+
+CPU 0
+
+OpenMP:
+4 cores (8 HT)
+CPU 4
+
+CPU 1
+
+CPU 3
+
+MPI + OpenMP:
+20 cores (40 HT)
+on 5 nodes
+
+CPU 2
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+38 / 53
+
+Parallelization Hints
+It is allowed and highly advised to hold the data redundant on each node.
+Tree refinements on one level and the ones below are independent of each other.
+Hint: start with a sequential implementation, but keep the parallelization in mind (especially
+when choosing the used data structures).
+All data structures that need to be communicated via MPI must be serialized in some way.
+Pointers can not easily point into another MPI rank’s memory.
+Pointer addresses change if you copy a structure.
+A structure with relative offsets can be more easily merged together than a structure with
+absolute offsets.
+Can the Barnes-Hut tree construction also be parallelized?
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+39 / 53
+
+Parallelization Hints
+It is allowed and highly advised to hold the data redundant on each node.
+Tree refinements on one level and the ones below are independent of each other.
+Hint: start with a sequential implementation, but keep the parallelization in mind (especially
+when choosing the used data structures).
+All data structures that need to be communicated via MPI must be serialized in some way.
+Pointers can not easily point into another MPI rank’s memory.
+Pointer addresses change if you copy a structure.
+A structure with relative offsets can be more easily merged together than a structure with
+absolute offsets.
+Can the Barnes-Hut tree construction also be parallelized?
+
+$ Think about what can be computed independently from each other!
+$ Think about how these computations can be parallelized!
+$ Think about what has to be communicated between different nodes!
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+39 / 53
+
+Bonus Material: Visualization via ParaView
+
+▶ Target System
+– Connecting to simcl1
+▶ SLURM
+▶ Theory
+– Barnes-Hut
+– Time Stepping Method
+– Complete Simulation
+▶ Simulation Data
+▶ Value Approximation
+
+▶ Keplerian Orbital Elements
+– Definition
+– Conversion to state vectors
+▶ Parallelization
+▶ Visualization via ParaView
+– .pvd and .vtp Files
+– ParaView
+▶ Simulation
+– Validation
+▶ Important Deadlines
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+40 / 53
+
+Visualization via ParaView
+
+Visualizing the data via ParaView 2 .
+Create one .vtp file, containing information about the current simulation state (e.g., body mass,
+position, energies of the system, . . . ) for every visualization step on every MPI rank containing
+only the data it is responsible for.
+Create one .pvd file for the whole simulation on one MPI rank, referencing all .vtp files including
+the respective time step.
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+41 / 53
+
+Example of a .vtp File with Two Bodies - 1
+<?xml version="1.0"?>
+<VTKFile type="PolyData" version="0.1" byte_order="LittleEndian" header_type="UInt64">
+<PolyData>
+<Piece NumberOfPoints="2" NumberOfVerts="2">
+<Points>
+<DataArray type="Float64" Name="position" NumberOfComponents="3" format="ascii">
+0 0 0
+-0.140728 -0.443901 -0.0233456
+</DataArray>
+</Points>
+<PointData>
+<DataArray type="Int32" Name="body_id" NumberOfComponents="1" format="ascii">
+0
+1
+</DataArray>
+<DataArray type="Float64" Name="velocity" NumberOfComponents="3" format="ascii">
+5.37193e-06 -7.4078e-06 -9.4222e-08
+0.0211745 -0.00710548 -0.00252296
+</DataArray>
+<DataArray type="Float64" Name="acceleration" NumberOfComponents="1" format="ascii">
+9.15107e-06
+0.022477
+</DataArray>
+<DataArray type="Float64" Name="mass" NumberOfComponents="1" format="ascii">
+1.98847e+30
+3.30101e+23
+</DataArray>
+<DataArray type="String" Name="name" NumberOfComponents="1" format="ascii">
+83 117 110 0
+77 101 114 99 117 114 121 0
+</DataArray>
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+42 / 53
+
+Example of a .vtp File with Two Bodies - 2
+<DataArray type="Int32" Name="orbit_class" NumberOfComponents="1" format="ascii">
+0
+1
+</DataArray>
+</PointData>
+<Verts>
+<DataArray type="Int64" Name="offsets">
+1 2
+</DataArray>
+<DataArray type="Int64" Name="connectivity">
+0 1
+</DataArray>
+</Verts>
+</Piece>
+<FieldData>
+<DataArray type="Float64" Name="kinetic energy" NumberOfTuples="1" format="ascii">
+7.18489e+22
+</DataArray>
+<DataArray type="Float64" Name="potential energy" NumberOfTuples="1" format="ascii">
+-1.37988e+23
+</DataArray>
+<DataArray type="Float64" Name="total energy" NumberOfTuples="1" format="ascii">
+-6.6139e+22
+</DataArray>
+<DataArray type="Float64" Name="virial equilibrium" NumberOfTuples="1" format="ascii">
+1.04138
+</DataArray>
+</FieldData>
+</PolyData>
+</VTKFile>
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+43 / 53
+
+.vtp File General Remarks
+
+The body_id must be unique for each body across all MPI ranks.
+The name must be saved converting each character to its ASCII representation and adding a NULL
+terminator.
+S
+u
+n
+Example:
+83 117 110 0
+The orbit class is an integer corresponding to one of the classes on the bonus material slide 24.
+$ Devise a suitable mapping!
+The offsets and connectivity must start at 1 and 0 respectively on each MPI rank.
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+44 / 53
+
+Example of a .pvd File
+Note: timestep does not correspond to the current time step number but to the
+current simulation time (in earth days)!
+Example with a visualization step width vs = 5 d using two MPI ranks:
+<?xml version="1.0"?>
+<VTKFile type="Collection" version="0.1" byte_order="LittleEndian" compressor="vtkZLibDataCompressor">
+<Collection>
+<DataSet timestep="0.0" group="" part="0" file="time_series/0/sim.0.vtp"/>
+<DataSet timestep="0.0" group="" part="1" file="time_series/1/sim.0.vtp"/>
+<DataSet timestep="5.0" group="" part="0" file="time_series/0/sim.1.vtp"/>
+<DataSet timestep="5.0" group="" part="1" file="time_series/1/sim.1.vtp"/>
+<DataSet timestep="10.0" group="" part="0" file="time_series/0/sim.2.vtp"/>
+<DataSet timestep="10.0" group="" part="1" file="time_series/1/sim.2.vtp"/>
+<DataSet timestep="15.0" group="" part="0" file="time_series/0/sim.3.vtp"/>
+<DataSet timestep="15.0" group="" part="1" file="time_series/1/sim.3.vtp"/>
+</Collection>
+</VTKFile>
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+45 / 53
+
+ParaView Basics - 1
+Most important ParaView views and options:
+View → Properties used for general visualization properties
+Use Points as Representation.
+Use an appropriate Point Size.
+
+View → Find Data used to extract data satisfying a specific property
+Can be used to create different groups for, e.g., different orbit classes (these groups can
+then be visualized with different colors or Point Sizes!).
+Use name in the Point Labels drop-down menu to print the body name during the
+simulation.
+Can also be used to search for a specific body (Note: unfortunately it is not possible to
+search by the body name in ParaView!).
+
+View → Animation View used for more control over the simulation visualization
+Select a previously generated (via “Find Data”) extraction.
+Select Camera and Follow Data in the two drop-downs and click the +.
+ParaView now follows the specified data during the simulation!
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+46 / 53
+
+ParaView Basics - 2
+Automate ParaView Tasks
+Start recording via Tools → Start Trace.
+Do all the stuff you want to be automated.
+Stop recording via Tools → Stop Trace.
+A new window opens where you can further customize the macro.
+Save the script as macro via File → Save As Macro. . . .
+The new macro can now be found under Macros.
+
+Filters → Data Analysis → Plot Global Variables Over Time
+used to display the energy plot
+File → Save Screenshot...
+used to save the current time step as an image
+File → Save Animation...
+used the save the whole simulation as a video
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+47 / 53
+
+Bonus Material: Simulation
+
+▶ Target System
+– Connecting to simcl1
+▶ SLURM
+▶ Theory
+– Barnes-Hut
+– Time Stepping Method
+– Complete Simulation
+▶ Simulation Data
+▶ Value Approximation
+
+▶ Keplerian Orbital Elements
+– Definition
+– Conversion to state vectors
+▶ Parallelization
+▶ Visualization via ParaView
+– .pvd and .vtp Files
+– ParaView
+▶ Simulation
+– Validation
+▶ Important Deadlines
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+48 / 53
+
+Running the Simulation
+The simulation must be executable on the command line as follows, whereby the
+command line parameters may be given in an arbitrary order!
+./simulate --file data.csv --dt 1h --t_end 1y --vs 1d --vs_dir sim_out --theta 1.05
+./simulate
+
+--dt 1h --vs 1d --t_end 1y --theta 1.05 --file data.csv --vs_dir sim_out
+
+–file the used simulation data file
+–dt the time step width ∆t
+–t_end the end time of the simulation
+–vs the visualization step width
+–vs_dir the top most output directory for all visualization files
+–theta the threshold in the Barnes-Hut algorithm
+The above invocation simulates data.csv for one earth year with a resolution of one
+hour visualizing each day and writing all visualization files to the folder sim_out/ .
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+49 / 53
+
+Running the Simulation - Time Duration Parameters
+For a more intuitive command line experience, the values of the three command line
+parameters –dt, –t_end, and –vs are positive, decimal numbers followed by one of h
+(hours), d (days), m (months), or y (years).
+Examples for valid values are: 1 h, 12 d, 3.5 m, or 1.25 y.
+Examples for invalid values are: −2 h, 60 s, or 1.5 hd.
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+50 / 53
+
+Running the Simulation - Time Duration Parameters
+For a more intuitive command line experience, the values of the three command line
+parameters –dt, –t_end, and –vs are positive, decimal numbers followed by one of h
+(hours), d (days), m (months), or y (years).
+Examples for valid values are: 1 h, 12 d, 3.5 m, or 1.25 y.
+Examples for invalid values are: −2 h, 60 s, or 1.5 hd.
+Note: you should convert all values into earth days for your internal calculations:
+1 h ≡ 0.041 666 7 d
+1 m ≡ 30.4167 d
+1 y ≡ 365.25 d
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+50 / 53
+
+Validation Hints for the Simulation
+Use the ParaView visualization to validate your simulation:
+Is the simulation stable, i.e., do all planets and their moons have stable orbits?
+Use the known orbital periods of objects:
+Earth approx. 1 y (365.25 d)
+Mars approx. 687 d
+Jupiter approx. 12 y (4383 d)
+Europa (moon) approx. 85 h (3.54 d)
+Use the Virial Equilibrium and the laws of mass and energy conservation as additional mechanisms
+to detect errors.
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+51 / 53
+
+Validation Hints for the Simulation
+Use the ParaView visualization to validate your simulation:
+Is the simulation stable, i.e., do all planets and their moons have stable orbits?
+Use the known orbital periods of objects:
+Earth approx. 1 y (365.25 d)
+Mars approx. 687 d
+Jupiter approx. 12 y (4383 d)
+Europa (moon) approx. 85 h (3.54 d)
+Use the Virial Equilibrium and the laws of mass and energy conservation as additional mechanisms
+to detect errors.
+
+Attention!:
+It may happen that Pluto and its moons will not form a stable system, i.e., some moons
+(mainly Kerberos and Hydra) will be ejected from the system. This is most likely not a
+bug in your simulation, but the consequence of insufficient data from JPL’s Horizons
+website.
+For more information see:
+S. Kenyon, B. Bromley: A Pluto-Charon Sonata IV. Improved Constraints on the Dynamical
+Behavior and Masses of the Small Satellites”(2022) (https://arxiv.org/pdf/2204.04226.pdf)
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+51 / 53
+
+{
+
+Bonus Material: Important Deadlines
+
+▶ Target System
+– Connecting to simcl1
+▶ SLURM
+▶ Theory
+– Barnes-Hut
+– Time Stepping Method
+– Complete Simulation
+▶ Simulation Data
+▶ Value Approximation
+
+▶ Keplerian Orbital Elements
+– Definition
+– Conversion to state vectors
+▶ Parallelization
+▶ Visualization via ParaView
+– .pvd and .vtp Files
+– ParaView
+▶ Simulation
+– Validation
+▶ Important Deadlines
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+52 / 53
+
+Important Dates and Deadlines
+15.10.2025 Kick-off
+22.10.2025 Deadline Group Formation
+05.11.2025 First Meeting Phase 1
+19.11.2025 Second Meeting Phase 1
+03.12.2025 Deadline Phase 1
+07.01.2026 First Meeting Phase 2
+21.01.2026 Second Meeting Phase 2
+04.02.2026 Deadline Phase 2
+TBA Final Presentations
+$
+
+Do not forget to register for our lab course in C@MPUS 2 !
+
+Bantel, Strack, Prof. Pflüger, University of Stuttgart, IPVS - SC : Lab Course: Solar System Simulation
+
+53 / 53
+
+
