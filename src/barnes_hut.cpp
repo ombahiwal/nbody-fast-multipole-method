@@ -303,16 +303,18 @@ double computePotentialEnergyOnBody(double mass, const Position& position,
     }
 
     double distance_geometric = std::sqrt(distSqr_geometric);
+    double distSqr_softened = distSqr_geometric + softening * softening;
+    double distance_softened = std::sqrt(distSqr_softened);
 
     if (node->isLeaf) {
         if (node->bodyIndex >= 0) {
-            return -G * mass * node->mass / distance_geometric;
+            return -G * mass * node->mass / distance_softened;
         }
         return 0.0;
     }
 
     if ((node->size / distance_geometric) < theta) {
-        return -G * mass * node->mass / distance_geometric;
+        return -G * mass * node->mass / distance_softened;
     }
 
     double potential = 0.0;
