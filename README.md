@@ -5,7 +5,7 @@ Omkar Bahiwal
 
 Parallel Barnes–Hut Simulator
 
-- Barnes–Hut octree (θ = 1.05) rebuilt every timestep; geometric distance drives the acceptance test while Plummer softening (ε = 1e‑11 AU) only affects forces.
+- Barnes–Hut octree (θ = 1.05) rebuilt every timestep; geometric distance drives the acceptance test while softening (ε = 1e‑11 AU) only affects forces.
 - Leapfrog integration with an initial barycentric velocity correction so the center of mass is at rest.
 - MPI + OpenMP execution: each MPI rank stores the full tree, OpenMP parallelizes local loops, and every rank writes its own `.vtp` slice plus global energy metadata.
 
@@ -104,7 +104,7 @@ ParaView: open the generated `.pvd`, enable “Apply” once, and animate—rank
 ## 4. Energy / anomalies
 
 1. **Potential-energy “bumps”** – The Barnes–Hut approximation opens or collapses octree nodes based on θ and the instantaneous geometry. When large clusters cross the θ threshold the potential energy shows step-like changes. This is expected and stays within the energy-drift budget.
-2. **Timestamp offset (e.g., 4382.04 days)** – We record visualization frames immediately after completing the 1 h integration step. If a cadence boundary is hit (e.g., 4382 days for Scenario 1) the stored time includes the extra hour. This matches the requirement (“dump whenever `t ≥ n·vs`”) even though the value is not an exact multiple of `vs`.
+2. **Timestamp offset (e.g., 4382.04 days)** – It record visualization frames immediately after completing the 1 h integration step. If a cadence boundary is hit (e.g., 4382 days for Scenario 1) the stored time includes the extra hour. This matches the requirement (“dump whenever `t ≥ n·vs`”) even though the value is not an exact multiple of `vs`.
 
 (outside of Paraview) Energy CSV + plots for both scenarios are produced with:
 
@@ -135,7 +135,14 @@ python energy_plots/energyplots.py build/sim_scenario2_*.pvd energy_plots/
 
 ---
 
-## 8. Repository Layout
+## 8. Runtime Performance
+
+- **Scenario1** 1541s (25 minutes)
+- **Scenario2** 1684s (28 minutes)
+
+the latest `sbatch` job outputs are in `final_state` folder
+
+## 9. Repository Layout
 
 ```
 README.md                       # This document
@@ -153,7 +160,7 @@ tests/ & third_party            # 13 GoogleTest suites
 
 ---
 
-## 9. Documentation
+## 10. Documentation
 
 ### Simulation loop
 1. **MPI broadcast** – masses, positions, velocities, and orbit classes are broadcast so each rank starts with the same state (`src/main.cpp`).

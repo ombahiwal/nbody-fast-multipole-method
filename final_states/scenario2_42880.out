@@ -1,0 +1,62 @@
+==============================================================================
+Scenario 2: Maximum Bodies Simulation
+==============================================================================
+
+Working directory: /home/bahiwaor/2025/implementation
+
+Using default input file: data/scenario2_300000.csv
+Body count from filename: 300000
+
+Configuration:
+  Input file:     data/scenario2_300000.csv
+  Bodies:         300000
+  Nodes:          4
+  Threads/node:   8
+  Total threads:  32
+  dt:             1h
+  t_end:          1y
+  vs:             7d
+  vs_dir:         sim_s2
+  theta:          1.05
+
+==============================================================================
+Starting Simulation
+==============================================================================
+Command:
+  srun ./simulate \
+    --file ../data/scenario2_300000.csv \
+    --dt 1h \
+    --t_end 1y \
+    --vs 7d \
+    --vs_dir sim_s2 \
+    --theta 1.05
+
+SIMULATION_TIME: 1681.55
+TOTAL_TIME: 1682.75
+INITIAL_ENERGY: -6.61364e+22
+FINAL_ENERGY: -6.61426e+22
+ENERGY_DRIFT: 9.31161e-05
+SUMMED_DIST: -44033.2 -4108.42 -119.126
+
+==============================================================================
+[0;32mSimulation Completed Successfully[0m
+==============================================================================
+
+Verifying Output Files:
+
+[0;32m Final state CSV: ../data/scenario2_save.csv[0m
+   Bodies: 300000
+[0;32m PVD file: sim_scenario2_300000_dt1h_tend1y_vs7d_bodies300000.pvd[0m
+   VTP files: 212
+
+==============================================================================
+Summary
+==============================================================================
+  Bodies:         300000
+  Runtime:        1684s (28 minutes)
+  Output CSV:     ../data/scenario2_save.csv
+  Visualization:  sim_scenario2_300000_dt1h_tend1y_vs7d_bodies300000.pvd
+
+==============================================================================
+[0;32mScenario 2 Complete![0m
+==============================================================================

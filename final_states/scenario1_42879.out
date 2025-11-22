@@ -1,0 +1,57 @@
+==============================================================================
+Scenario 1: Solar System Simulation
+==============================================================================
+
+Working directory: /home/bahiwaor/2025/implementation
+
+Configuration:
+  Input file:     data/scenario1.csv
+  Nodes:          4
+  Threads/node:   8
+  Total threads:  32
+  dt:             1h
+  t_end:          12y
+  vs:             2d
+  vs_dir:         sim_s1
+  theta:          1.05
+
+==============================================================================
+Starting Simulation
+==============================================================================
+Command:
+  srun ./simulate \
+    --file ../data/scenario1.csv \
+    --dt 1h \
+    --t_end 12y \
+    --vs 2d \
+    --vs_dir sim_s1 \
+    --theta 1.05
+
+SIMULATION_TIME: 1539.25
+TOTAL_TIME: 1539.38
+INITIAL_ENERGY: -6.61364e+22
+FINAL_ENERGY: -6.61718e+22
+ENERGY_DRIFT: 0.000535258
+SUMMED_DIST: 582.051 1416.96 176.788
+
+==============================================================================
+[0;32mSimulation Completed Successfully[0m
+==============================================================================
+
+Verifying Output Files:
+
+[0;32m✅ Final state CSV: ../data/scenario1_save.csv[0m
+   Bodies: 19001
+[0;32m✅ PVD file: sim_scenario1_dt1h_tend12y_vs2d_bodies19001.pvd[0m
+   VTP files: 8768
+
+==============================================================================
+Summary
+==============================================================================
+  Runtime:        1541s (25 minutes)
+  Output CSV:     ../data/scenario1_save.csv
+  Visualization:  sim_scenario1_dt1h_tend12y_vs2d_bodies19001.pvd
+
+==============================================================================
+[0;32mScenario 1 Complete![0m
+==============================================================================

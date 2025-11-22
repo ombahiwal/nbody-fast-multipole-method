@@ -32,6 +32,6 @@ The script emits `data_*.dat` plus plots under `benchmark/<scenario>__dt_<dt>_te
 
 ## Configuration
 
-- Dataset: `data/scenario2_300000.csv` (regenerated Nov 2025)
+- Dataset: `data/scenario2_300000.csv`
 - Default run: 4 MPI nodes × 8 OpenMP threads, `dt = 1h`, `t_end = 1d`, `vs = 1d`, `theta = 1.05`
 - θ sweep reuses the same layout while varying the acceptance parameter only.
