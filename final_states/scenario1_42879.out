@@ -7,8 +7,8 @@ Working directory: /home/bahiwaor/2025/implementation
 Configuration:
   Input file:     data/scenario1.csv
   Nodes:          4
-  Threads/node:   8
-  Total threads:  32
+  Threads/node:   12
+  Total threads:  48
   dt:             1h
   t_end:          12y
   vs:             2d

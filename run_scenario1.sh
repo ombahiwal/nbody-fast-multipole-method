@@ -22,7 +22,7 @@
 #SBATCH --job-name=scene1
 #SBATCH --nodes=4
 #SBATCH --ntasks-per-node=1
-#SBATCH --cpus-per-task=8
+#SBATCH --cpus-per-task=12
 #SBATCH --time=24:00:00
 #SBATCH --output=scenario1_%j.out
 #SBATCH --error=scenario1_%j.err
@@ -99,8 +99,8 @@ export OMP_PLACES=cores
 echo "Configuration:"
 echo "  Input file:     $INPUT_FILE"
 echo "  Nodes:          4"
-echo "  Threads/node:   8"
-echo "  Total threads:  32"
+echo "  Threads/node:   12"
+echo "  Total threads:  48"
 echo "  dt:             1h"
 echo "  t_end:          12y"
 echo "  vs:             2d"

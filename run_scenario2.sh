@@ -22,7 +22,7 @@
 #SBATCH --job-name=scene2
 #SBATCH --nodes=4
 #SBATCH --ntasks-per-node=1
-#SBATCH --cpus-per-task=8
+#SBATCH --cpus-per-task=12
 #SBATCH --time=24:00:00
 #SBATCH --output=scenario2_%j.out
 #SBATCH --error=scenario2_%j.err
@@ -146,8 +146,8 @@ echo "Configuration:"
 echo "  Input file:     $INPUT_FILE"
 echo "  Bodies:         $BODY_COUNT"
 echo "  Nodes:          4"
-echo "  Threads/node:   8"
-echo "  Total threads:  32"
+echo "  Threads/node:   12"
+echo "  Total threads:  48"
 echo "  dt:             1h"
 echo "  t_end:          1y"
 echo "  vs:             7d"

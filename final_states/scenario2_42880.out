@@ -11,8 +11,8 @@ Configuration:
   Input file:     data/scenario2_300000.csv
   Bodies:         300000
   Nodes:          4
-  Threads/node:   8
-  Total threads:  32
+  Threads/node:   12
+  Total threads:  48
   dt:             1h
   t_end:          1y
   vs:             7d
