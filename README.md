@@ -2,8 +2,7 @@
 
 [![Pipeline Status](https://gitlab-sim.informatik.uni-stuttgart.de/bahiwaor/implementation/badges/main/pipeline.svg)](https://gitlab-sim.informatik.uni-stuttgart.de/bahiwaor/implementation/-/commits/main)
 
-Omkar Bahiwal
-3632501
+**Omkar Bahiwal 3632501**
 
 Parallel Barnes–Hut Simulator
 
