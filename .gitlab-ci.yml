@@ -54,8 +54,8 @@ coverage:
   artifacts:
     when: always
     paths:
-      - ${BUILD_DIR}/coverage/
-      - ${BUILD_DIR}/coverage.info
+      - ${BUILD_DIR}/tests/coverage/
+      - ${BUILD_DIR}/tests/coverage.info
   coverage: '/^\s*lines\.*:\s*(\d+\.\d+)%.*$/i'
 
 workflow:

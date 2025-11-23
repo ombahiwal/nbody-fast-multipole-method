@@ -1,5 +1,7 @@
 # Phase 1 Submission
 
+[![Pipeline Status](https://gitlab-sim.informatik.uni-stuttgart.de/bahiwaor/implementation/badges/main/pipeline.svg)](https://gitlab-sim.informatik.uni-stuttgart.de/bahiwaor/implementation/-/commits/main)
+
 Omkar Bahiwal
 3632501
 
@@ -75,6 +77,7 @@ srun --exclusive -N 4 ./simulate \
 ```
 
 Outputs
+
 - Final state CSV: `data/scenario1_save.csv`
 - ParaView : `build/sim_s1/` + `build/sim_scenario1_dt1h_tend12y_vs2d_bodies18983.pvd`
 
@@ -163,6 +166,7 @@ tests/ & third_party            # 13 GoogleTest suites
 ## 10. Documentation
 
 ### Simulation loop
+
 1. **MPI broadcast** – masses, positions, velocities, and orbit classes are broadcast so each rank starts with the same state (`src/main.cpp`).
 2. **Barycentric correction** – before any scatter we subtract `(Σ m·v)/(Σ m)` from every velocity so the center of mass is at rest.
 3. **Distribution** – `MPI_Scatterv` hands contiguous body ranges to ranks; names ride in padded char buffers along with orbit classes so each process can write `.vtp` metadata.
