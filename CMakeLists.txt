@@ -17,6 +17,7 @@ set(LIBRARY_SOURCES
     src/octree.cpp
     src/octree_pool.cpp
     src/barnes_hut.cpp
+    src/fmm.cpp
     src/integration.cpp
     src/io.cpp
     src/kepler_to_cartesian.cpp

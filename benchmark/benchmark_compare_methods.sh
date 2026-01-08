@@ -1,0 +1,80 @@
+#!/bin/bash
+
+# Compare Barnes-Hut vs FMM by running benchmark.sh twice and plotting overlays.
+
+set -e
+set -o pipefail
+
+if [[ "$1" == "-h" || "$1" == "--help" ]]; then
+    echo "Usage: benchmark/benchmark_compare_methods.sh [file] [dt] [t_end] [vs] [theta] [fmm_order] [fmm_leaf] [fmm_depth]"
+    echo "Defaults: file=data/scenario2_300000.csv dt=1h t_end=1d vs=1d theta=1.05 fmm_order=4 fmm_leaf=100 fmm_depth=-1"
+    exit 0
+fi
+
+# Resolve project root (similar to benchmark.sh)
+if [ -n "$SLURM_SUBMIT_DIR" ]; then
+    PROJECT_ROOT="$SLURM_SUBMIT_DIR"
+elif [ -n "${BASH_SOURCE[0]}" ]; then
+    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+else
+    PROJECT_ROOT="$(pwd)"
+fi
+
+cd "$PROJECT_ROOT" || {
+    echo "Error: Cannot change to project root directory: $PROJECT_ROOT" >&2
+    exit 1
+}
+
+if [ ! -f "CMakeLists.txt" ]; then
+    echo "Error: Must run from project root directory" >&2
+    exit 1
+fi
+
+file=${1:-"data/scenario2_300000.csv"}
+dt=${2:-"1h"}
+t_end=${3:-"1d"}
+vs=${4:-"1d"}
+theta=${5:-"1.05"}
+fmm_order=${6:-"4"}
+fmm_leaf=${7:-"100"}
+fmm_depth=${8:-"-1"}
+
+if [[ "$file" != /* ]]; then
+    file="$PROJECT_ROOT/$file"
+fi
+
+if [ ! -f "$file" ]; then
+    echo "Error: Input file not found: $file" >&2
+    exit 1
+fi
+
+simulate_binary="$PROJECT_ROOT/build/simulate"
+if [ ! -x "$simulate_binary" ]; then
+    echo "Error: Simulation binary not found: $simulate_binary" >&2
+    echo "Build first: cd build && cmake .. && make" >&2
+    exit 1
+fi
+
+echo "Running Barnes-Hut benchmark..."
+bash "$PROJECT_ROOT/benchmark.sh" "$file" "$dt" "$t_end" "$vs" "$theta" "bh"
+
+echo "Running FMM benchmark..."
+bash "$PROJECT_ROOT/benchmark.sh" "$file" "$dt" "$t_end" "$vs" "$theta" "fmm" "$fmm_order" "$fmm_leaf" "$fmm_depth"
+
+sanitized_file=$(basename "$file" .csv | tr -c 'A-Za-z0-9' '_')
+bh_dir="$PROJECT_ROOT/benchmark/${sanitized_file}_dt_${dt}_tend_${t_end}_vs_${vs}_bh_theta_${theta}"
+fmm_dir="$PROJECT_ROOT/benchmark/${sanitized_file}_dt_${dt}_tend_${t_end}_vs_${vs}_fmm_p_${fmm_order}"
+
+compare_dir="$PROJECT_ROOT/benchmark/compare_${sanitized_file}_dt_${dt}_tend_${t_end}_vs_${vs}"
+mkdir -p "$compare_dir"
+
+python3 "$PROJECT_ROOT/benchmark/plot_compare_methods.py" \
+    --bh "$bh_dir" \
+    --fmm "$fmm_dir" \
+    --out "$compare_dir/plot_compare_methods.png"
+
+echo "Comparison complete."
+echo "BH dir:  $bh_dir"
+echo "FMM dir: $fmm_dir"
+echo "Plot:    $compare_dir/plot_compare_methods.png"

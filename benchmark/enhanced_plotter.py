@@ -40,7 +40,7 @@ def load_data_with_stats(data_file, num_runs=1):
         print(f"Error loading {data_file}: {e}")
         return None
 
-def plot_bodies_enhanced(data_file, output_file, fixed_nodes, fixed_threads, fixed_theta):
+def plot_bodies_enhanced(data_file, output_file, fixed_nodes, fixed_threads, accuracy_label, accuracy_value):
     """Enhanced plot: Runtime vs. Number of Bodies"""
     data = load_data_with_stats(data_file)
     if data is None:
@@ -75,7 +75,7 @@ def plot_bodies_enhanced(data_file, output_file, fixed_nodes, fixed_threads, fix
     ax1.set_xlabel('Number of Bodies', fontsize=14, fontweight='bold')
     ax1.set_ylabel('Total Time (s)', fontsize=14, fontweight='bold')
     ax1.set_title(f'Runtime vs. Number of Bodies\n(MPI Nodes: {fixed_nodes}, '
-                  f'OpenMP Threads: {fixed_threads}, θ: {fixed_theta})', 
+                  f'OpenMP Threads: {fixed_threads}, {accuracy_label}: {accuracy_value})', 
                   fontsize=14, fontweight='bold')
     ax1.grid(True, alpha=0.3, linestyle='--')
     ax1.legend(fontsize=11, loc='upper left')
@@ -110,7 +110,7 @@ def plot_bodies_enhanced(data_file, output_file, fixed_nodes, fixed_threads, fix
     print(f"Generated enhanced plot: {output_file}")
     return True
 
-def plot_threads_enhanced(data_file, output_file, fixed_nodes, fixed_bodies, fixed_theta):
+def plot_threads_enhanced(data_file, output_file, fixed_nodes, fixed_bodies, accuracy_label, accuracy_value):
     """Enhanced plot: Runtime vs. OpenMP Threads with speedup"""
     data = load_data_with_stats(data_file)
     if data is None:
@@ -132,7 +132,7 @@ def plot_threads_enhanced(data_file, output_file, fixed_nodes, fixed_bodies, fix
     ax1.set_xlabel('OpenMP Threads', fontsize=14, fontweight='bold')
     ax1.set_ylabel('Total Time (s)', fontsize=14, fontweight='bold', color='#2ca02c')
     ax1.set_title(f'Runtime vs. OpenMP Threads\n(MPI Nodes: {fixed_nodes}, '
-                  f'Bodies: {fixed_bodies}, θ: {fixed_theta})', 
+                  f'Bodies: {fixed_bodies}, {accuracy_label}: {accuracy_value})', 
                   fontsize=14, fontweight='bold')
     ax1.tick_params(axis='y', labelcolor='#2ca02c')
     ax1.grid(True, alpha=0.3, linestyle='--')
@@ -176,7 +176,7 @@ def plot_threads_enhanced(data_file, output_file, fixed_nodes, fixed_bodies, fix
     print(f"Generated enhanced plot: {output_file}")
     return True
 
-def plot_nodes_enhanced(data_file, output_file, fixed_threads, fixed_bodies, fixed_theta):
+def plot_nodes_enhanced(data_file, output_file, fixed_threads, fixed_bodies, accuracy_label, accuracy_value):
     """Enhanced plot: Runtime vs. MPI Nodes with speedup and efficiency"""
     data = load_data_with_stats(data_file)
     if data is None:
@@ -198,7 +198,7 @@ def plot_nodes_enhanced(data_file, output_file, fixed_threads, fixed_bodies, fix
     ax1.set_xlabel('MPI Nodes', fontsize=14, fontweight='bold')
     ax1.set_ylabel('Total Time (s)', fontsize=14, fontweight='bold', color='#d62728')
     ax1.set_title(f'Runtime vs. MPI Nodes\n(OpenMP Threads: {fixed_threads}, '
-                  f'Bodies: {fixed_bodies}, θ: {fixed_theta})', 
+                  f'Bodies: {fixed_bodies}, {accuracy_label}: {accuracy_value})', 
                   fontsize=14, fontweight='bold')
     ax1.tick_params(axis='y', labelcolor='#d62728')
     ax1.grid(True, alpha=0.3, linestyle='--')
@@ -252,8 +252,8 @@ def plot_nodes_enhanced(data_file, output_file, fixed_threads, fixed_bodies, fix
     print(f"Generated enhanced plot: {output_file}")
     return True
 
-def plot_theta_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, fixed_threads):
-    """Enhanced plot: Runtime and Distance Sum Difference vs. θ"""
+def plot_theta_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, fixed_threads, accuracy_label):
+    """Enhanced plot: Runtime and Distance Sum Difference vs. accuracy"""
     data = load_data_with_stats(data_file)
     if data is None:
         return False
@@ -270,7 +270,7 @@ def plot_theta_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, fixed
     # Plot runtime
     line1 = ax1.plot(theta, runtime, 'o-', linewidth=2.5, 
                      markersize=10, color='#1f77b4', label='Runtime', zorder=3)
-    ax1.set_xlabel('Theta (θ)', fontsize=14, fontweight='bold')
+    ax1.set_xlabel(f'{accuracy_label}', fontsize=14, fontweight='bold')
     ax1.set_ylabel('Runtime (s)', fontsize=14, fontweight='bold', color='#1f77b4')
     ax1.tick_params(axis='y', labelcolor='#1f77b4')
     ax1.grid(True, alpha=0.3, linestyle='--')
@@ -282,8 +282,9 @@ def plot_theta_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, fixed
     ax2.set_ylabel('Distance Sum Difference', fontsize=14, fontweight='bold', color='#d62728')
     ax2.tick_params(axis='y', labelcolor='#d62728')
     
-    # Find θ = 1.05 and annotate
-    if 1.05 in theta:
+    # Find default value (theta-only)
+    is_theta = accuracy_label.lower().startswith("theta") or "θ" in accuracy_label
+    if is_theta and 1.05 in theta:
         idx = np.where(theta == 1.05)[0][0]
         ax1.annotate('θ = 1.05\n(Default)', 
                     xy=(1.05, runtime[idx]), 
@@ -292,8 +293,8 @@ def plot_theta_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, fixed
                     fontsize=12, fontweight='bold',
                     bbox=dict(boxstyle='round,pad=0.5', facecolor='yellow', alpha=0.7))
     
-    # Shade accuracy regions
-    if len(theta) > 1:
+    # Shade accuracy regions (theta-only heuristic)
+    if len(theta) > 1 and is_theta:
         min_theta, max_theta = theta.min(), theta.max()
         
         # High accuracy region (θ < 1.0)
@@ -319,7 +320,7 @@ def plot_theta_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, fixed
         ax2.axhline(threshold, color='red', linestyle='--', alpha=0.5, linewidth=2, 
                    label='1% Error Threshold')
     
-    ax1.set_title(f'Runtime and Distance Sum Difference vs. Theta (θ)\n'
+    ax1.set_title(f'Runtime and Distance Sum Difference vs. {accuracy_label}\n'
                   f'(Bodies: {fixed_bodies}, Nodes: {fixed_nodes}, Threads: {fixed_threads})', 
                   fontsize=14, fontweight='bold')
     
@@ -351,6 +352,21 @@ def main():
     fixed_threads = 32
     fixed_theta = 1.05
     fixed_bodies = 300000
+    accuracy_label = "θ"
+    accuracy_value = fixed_theta
+
+    meta_path = os.path.join(benchmark_dir, "benchmark_meta.json")
+    if os.path.exists(meta_path):
+        try:
+            with open(meta_path, "r", encoding="utf-8") as handle:
+                meta = json.load(handle)
+            accuracy_label = meta.get("accuracy_label", accuracy_label)
+            accuracy_value = meta.get("accuracy_value", accuracy_value)
+            fixed_nodes = meta.get("fixed_nodes", fixed_nodes)
+            fixed_threads = meta.get("fixed_threads", fixed_threads)
+            fixed_bodies = meta.get("fixed_bodies", fixed_bodies)
+        except Exception as exc:
+            print(f"Warning: Failed to load {meta_path}: {exc}")
     
     data_bodies = os.path.join(benchmark_dir, 'data_bodies.dat')
     data_threads = os.path.join(benchmark_dir, 'data_threads.dat')
@@ -363,19 +379,18 @@ def main():
     plot_theta_file = os.path.join(benchmark_dir, 'plot_theta_enhanced.png')
     
     if os.path.exists(data_bodies) and os.path.getsize(data_bodies) > 20:
-        plot_bodies_enhanced(data_bodies, plot_bodies_file, fixed_nodes, fixed_threads, fixed_theta)
+        plot_bodies_enhanced(data_bodies, plot_bodies_file, fixed_nodes, fixed_threads, accuracy_label, accuracy_value)
     
     if os.path.exists(data_threads) and os.path.getsize(data_threads) > 20:
-        plot_threads_enhanced(data_threads, plot_threads_file, fixed_nodes, fixed_bodies, fixed_theta)
+        plot_threads_enhanced(data_threads, plot_threads_file, fixed_nodes, fixed_bodies, accuracy_label, accuracy_value)
     
     if os.path.exists(data_nodes) and os.path.getsize(data_nodes) > 20:
-        plot_nodes_enhanced(data_nodes, plot_nodes_file, fixed_threads, fixed_bodies, fixed_theta)
+        plot_nodes_enhanced(data_nodes, plot_nodes_file, fixed_threads, fixed_bodies, accuracy_label, accuracy_value)
     
     if os.path.exists(data_theta) and os.path.getsize(data_theta) > 20:
-        plot_theta_enhanced(data_theta, plot_theta_file, fixed_bodies, fixed_nodes, fixed_threads)
+        plot_theta_enhanced(data_theta, plot_theta_file, fixed_bodies, fixed_nodes, fixed_threads, accuracy_label)
     
     print("All enhanced plots generated!")
 
 if __name__ == '__main__':
     main()
-

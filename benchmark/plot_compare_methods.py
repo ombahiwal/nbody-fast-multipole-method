@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""
+Compare Barnes-Hut vs FMM benchmark outputs and plot overlayed runtimes.
+
+Usage:
+  python3 benchmark/plot_compare_methods.py --bh <bh_dir> --fmm <fmm_dir> [--out <output_png>]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from typing import Optional, Tuple
+
+import numpy as np
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+
+
+def load_meta(benchmark_dir: Path) -> dict:
+    meta_path = benchmark_dir / "benchmark_meta.json"
+    if not meta_path.exists():
+        return {}
+    try:
+        return json.loads(meta_path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def load_table(path: Path) -> Optional[np.ndarray]:
+    if not path.exists():
+        return None
+    try:
+        data = np.genfromtxt(
+            path,
+            skip_header=1,
+            invalid_raise=False,
+            filling_values=np.nan,
+        )
+        if data.ndim == 1:
+            data = data.reshape(1, -1)
+        return data
+    except Exception:
+        return None
+
+
+def extract_xy(data: Optional[np.ndarray], x_idx: int, y_idx: int) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+    if data is None or data.shape[1] <= max(x_idx, y_idx):
+        return None
+    x = data[:, x_idx]
+    y = data[:, y_idx]
+    mask = ~np.isnan(x) & ~np.isnan(y)
+    if not mask.any():
+        return None
+    x = x[mask]
+    y = y[mask]
+    order = np.argsort(x)
+    return x[order], y[order]
+
+
+def format_label(meta: dict, fallback: str) -> str:
+    method = str(meta.get("method", fallback)).upper()
+    accuracy_label = meta.get("accuracy_label")
+    accuracy_value = meta.get("accuracy_value")
+    if accuracy_label is not None and accuracy_value is not None:
+        return f"{method} ({accuracy_label}={accuracy_value})"
+    return method
+
+
+def annotate_missing(ax: plt.Axes, message: str) -> None:
+    ax.text(0.5, 0.5, message, ha="center", va="center", fontsize=11, transform=ax.transAxes)
+    ax.set_axis_off()
+
+
+def plot_overlay(
+    ax: plt.Axes,
+    bh_xy: Optional[Tuple[np.ndarray, np.ndarray]],
+    fmm_xy: Optional[Tuple[np.ndarray, np.ndarray]],
+    bh_label: str,
+    fmm_label: str,
+    xlabel: str,
+    ylabel: str,
+    title: str,
+    xscale: Optional[str] = None,
+    yscale: Optional[str] = None,
+) -> None:
+    if bh_xy is None and fmm_xy is None:
+        annotate_missing(ax, "No data")
+        return
+    if bh_xy is not None:
+        ax.plot(bh_xy[0], bh_xy[1], "o-", linewidth=2.2, color="#1f77b4", label=bh_label)
+    if fmm_xy is not None:
+        ax.plot(fmm_xy[0], fmm_xy[1], "s--", linewidth=2.2, color="#d62728", label=fmm_label)
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+    ax.set_title(title, fontweight="bold")
+    if xscale:
+        ax.set_xscale(xscale)
+    if yscale:
+        ax.set_yscale(yscale)
+    ax.grid(True, which="both", linestyle="--", alpha=0.35)
+    ax.legend(fontsize=9, loc="best")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Compare Barnes-Hut vs FMM benchmark results.")
+    parser.add_argument("--bh", required=True, help="Benchmark directory for Barnes-Hut.")
+    parser.add_argument("--fmm", required=True, help="Benchmark directory for FMM.")
+    parser.add_argument("--out", help="Output PNG path (default: ./plot_compare_methods.png).")
+    args = parser.parse_args()
+
+    bh_dir = Path(args.bh).expanduser().resolve()
+    fmm_dir = Path(args.fmm).expanduser().resolve()
+    if not bh_dir.is_dir():
+        print(f"Error: Barnes-Hut directory not found: {bh_dir}")
+        return 1
+    if not fmm_dir.is_dir():
+        print(f"Error: FMM directory not found: {fmm_dir}")
+        return 1
+
+    out_path = Path(args.out).expanduser().resolve() if args.out else Path.cwd() / "plot_compare_methods.png"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    bh_meta = load_meta(bh_dir)
+    fmm_meta = load_meta(fmm_dir)
+    bh_label = format_label(bh_meta, "BH")
+    fmm_label = format_label(fmm_meta, "FMM")
+
+    bh_bodies = extract_xy(load_table(bh_dir / "data_bodies.dat"), 0, 3)
+    fmm_bodies = extract_xy(load_table(fmm_dir / "data_bodies.dat"), 0, 3)
+
+    bh_threads = extract_xy(load_table(bh_dir / "data_threads.dat"), 1, 2)
+    fmm_threads = extract_xy(load_table(fmm_dir / "data_threads.dat"), 1, 2)
+
+    bh_nodes = extract_xy(load_table(bh_dir / "data_nodes.dat"), 1, 2)
+    fmm_nodes = extract_xy(load_table(fmm_dir / "data_nodes.dat"), 1, 2)
+
+    bh_acc = extract_xy(load_table(bh_dir / "data_theta.dat"), 0, 1)
+    fmm_acc = extract_xy(load_table(fmm_dir / "data_theta.dat"), 0, 1)
+
+    fig, axes = plt.subplots(2, 2, figsize=(14, 10), dpi=150)
+
+    plot_overlay(
+        axes[0, 0],
+        bh_bodies,
+        fmm_bodies,
+        bh_label,
+        fmm_label,
+        xlabel="Bodies",
+        ylabel="Total time [s]",
+        title="Runtime vs Bodies",
+        xscale="log",
+        yscale="log",
+    )
+
+    plot_overlay(
+        axes[0, 1],
+        bh_threads,
+        fmm_threads,
+        bh_label,
+        fmm_label,
+        xlabel="OpenMP threads",
+        ylabel="Total time [s]",
+        title="Runtime vs Threads",
+    )
+
+    plot_overlay(
+        axes[1, 0],
+        bh_nodes,
+        fmm_nodes,
+        bh_label,
+        fmm_label,
+        xlabel="MPI nodes",
+        ylabel="Total time [s]",
+        title="Runtime vs Nodes",
+    )
+
+    plot_overlay(
+        axes[1, 1],
+        bh_acc,
+        fmm_acc,
+        bh_label,
+        fmm_label,
+        xlabel="Accuracy parameter (theta or p)",
+        ylabel="Total time [s]",
+        title="Runtime vs Accuracy Parameter",
+    )
+
+    plt.tight_layout()
+    plt.savefig(out_path, dpi=300, bbox_inches="tight")
+    plt.close()
+    print(f"Wrote comparison plot: {out_path}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

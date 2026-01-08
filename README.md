@@ -4,9 +4,9 @@
 
 **Omkar Bahiwal 3632501**
 
-Parallel Barnes–Hut Simulator
+Parallel FMM + Barnes–Hut Simulator
 
-- Barnes–Hut octree (θ = 1.05) rebuilt every timestep; geometric distance drives the acceptance test while softening (ε = 1e‑11 AU) only affects forces.
+- Fast multipole method (3D Laplace, Cartesian multipole/local expansions) is the default force solver; Barnes–Hut remains available via `--method bh` for comparison.
 - Leapfrog integration with an initial barycentric velocity correction so the center of mass is at rest.
 - MPI + OpenMP execution: each MPI rank stores the full tree, OpenMP parallelizes local loops, and every rank writes its own `.vtp` slice plus global energy metadata.
 
@@ -58,7 +58,7 @@ The converter appends the Sun automatically and removes duplicate bodies (based 
 
 ## 3. Running the Scenarios
 
-Both scenarios are scripted and match the requirements (`dt = 1h`, `theta = 1.05`, visualization before the first step, barycentric initialization, energy logging).
+Both scenarios are scripted and match the requirements (`dt = 1h`, visualization before the first step, barycentric initialization, energy logging). The default solver is FMM; Barnes–Hut is still available via `--method bh --theta <value>` for comparisons.
 
 ### Scenario 1
 
@@ -72,7 +72,7 @@ srun --exclusive -N 4 ./simulate \
   --file ../data/scenario1.csv \
   --dt 1h --t_end 12y \
   --vs 2d --vs_dir sim_s1 \
-  --theta 1.05
+  --method fmm --fmm-p 4 --fmm-leaf 100
 ```
 
 Outputs
@@ -94,7 +94,7 @@ srun --exclusive -N 4 ./simulate \
   --file ../data/scenario2_300000.csv \
   --dt 1h --t_end 1y \
   --vs 7d --vs_dir sim_s2 \
-  --theta 1.05
+  --method fmm --fmm-p 4 --fmm-leaf 100
 ```
 
 Outputs mirror Scenario 1 (`data/scenario2_save.csv`, `build/sim_s2/…`, energy CSV/plots under `energy_plots/`).
@@ -105,7 +105,7 @@ ParaView: open the generated `.pvd`, enable “Apply” once, and animate—rank
 
 ## 4. Energy / anomalies
 
-1. **Potential-energy “bumps”** – The Barnes–Hut approximation opens or collapses octree nodes based on θ and the instantaneous geometry. When large clusters cross the θ threshold the potential energy shows step-like changes. This is expected and stays within the energy-drift budget.
+1. **Potential-energy “bumps”** – The Barnes–Hut approximation opens or collapses octree nodes based on θ and the instantaneous geometry. When large clusters cross the θ threshold the potential energy shows step-like changes. This is expected and stays within the energy-drift budget; FMM runs typically smooth these transitions.
 2. **Timestamp offset (e.g., 4382.04 days)** – It record visualization frames immediately after completing the 1 h integration step. If a cadence boundary is hit (e.g., 4382 days for Scenario 1) the stored time includes the extra hour. This matches the requirement (“dump whenever `t ≥ n·vs`”) even though the value is not an exact multiple of `vs`.
 
 (outside of Paraview) Energy CSV + plots for both scenarios are produced with:
@@ -119,12 +119,12 @@ python energy_plots/energyplots.py build/sim_scenario2_*.pvd energy_plots/
 
 ## 5. Verification
 
-- `ctest --output-on-failure` (13 suites: CSV, IO, Barners–Hut, MPI, OpenMP, theta regression, reference ephemerides)
+- `ctest --output-on-failure` (14 suites: CSV, IO, Barnes–Hut, FMM, MPI, OpenMP, reference ephemerides)
 - `cmake --build build-coverage --target coverage` (91.6 % lines / 84 % functions; pdf `LCOV - coverage.info.pdf`)
 - Scenario runs (`run_scenario1.sh`, `run_scenario2.sh`, final CSVs stored under `final_states/` for quick access)
 - Visualization files (`build/sim_s1`, `build/sim_s2`, `.pvd` files,
 - Energy plots from paraview saved under `energy_plots/`)
-- Benchmarks (`benchmark.sh` + `benchmark/benchmarks.md` capturing runtime, θ sweep, node/thread scaling)
+- Benchmarks (`benchmark.sh` + `benchmark/benchmarks.md` capturing runtime, accuracy sweep, node/thread scaling)
 
 ---
 
@@ -132,8 +132,8 @@ python energy_plots/energyplots.py build/sim_scenario2_*.pvd energy_plots/
 
 (see `benchmark/benchmarks.md` for figures)
 
-- `benchmark.sh <csv> <dt> <t_end> <vs> <theta>` automates the four plots demanded on slide 14: runtime vs bodies, threads, nodes, and θ including Σ‖p_bad − p_ref‖.
-- Standard run: `sbatch benchmark.sh data/scenario2_300000.csv 1h 1d 1d 1.05` (4 nodes × 8 threads). Results saved under `benchmark/scenario2_300000__dt_1h_tend_1d_vs_1d_theta_1.05/`.
+- `benchmark.sh <csv> <dt> <t_end> <vs> <theta>` automates runtime vs bodies, threads, nodes, and an accuracy sweep. Use `METHOD=bh` for a θ sweep or `METHOD=fmm` to sweep FMM order.
+- Standard run (FMM): `METHOD=fmm FMM_ORDER=4 sbatch benchmark.sh data/scenario2_300000.csv 1h 1d 1d 1.05` (4 nodes × 8 threads).
 
 ---
 
@@ -155,7 +155,7 @@ benchmark.sh & benchmark/       # Scaling scripts + plots
 energy_plots/                   # Energy extraction script + per-scenario outputs
 final_states/                   # Ready-to-ship CSVs and logs
 data/                           # scenario1.csv, scenario2_300000.csv, raw inputs
-include/                        # Headers (Barnes-Hut, integration, IO, etc.)
+include/                        # Headers (FMM, Barnes-Hut, integration, IO, etc.)
 src/                            # Implementation files
 tests/ & third_party            # 13 GoogleTest suites
 ```
@@ -169,7 +169,7 @@ tests/ & third_party            # 13 GoogleTest suites
 1. **MPI broadcast** – masses, positions, velocities, and orbit classes are broadcast so each rank starts with the same state (`src/main.cpp`).
 2. **Barycentric correction** – before any scatter we subtract `(Σ m·v)/(Σ m)` from every velocity so the center of mass is at rest.
 3. **Distribution** – `MPI_Scatterv` hands contiguous body ranges to ranks; names ride in padded char buffers along with orbit classes so each process can write `.vtp` metadata.
-4. **Octree rebuild** – every timestep, every rank rebuilds its Barnes–Hut tree. Deterministic tie-breaking protects against coincident bodies; the optional node pool auto-disables when OpenMP uses more than one thread to avoid freelist races.
+4. **Tree rebuild** – every timestep, every rank rebuilds its FMM tree (default) or Barnes–Hut octree (when `--method bh` is chosen). Deterministic tie-breaking protects against coincident bodies; the optional node pool auto-disables when OpenMP uses more than one thread to avoid freelist races.
 5. **Force & energy** – θ uses geometric distance only. Softening (ε = 1e‑11 AU) is added to the force and potential denominators, so both kernels divide by `sqrt(|Δr|² + ε²)` even though the acceptance test remains unsoftened. Energies are logged at t = 0, each visualization step, and before teardown.
 6. **Leapfrog** – `leapfrogIntegration` performs the first half-step and drift; the main loop recalculates accelerations and applies the second half-step.
 7. **Visualization** – `write_visualization_step(0.0)` dumps the initial state; subsequent frames follow `--vs`. Each `.vtp` contains id, mass, position/velocity/acceleration, orbit class, name, and energy/virial metrics; rank 0 updates the `.pvd`.
@@ -179,4 +179,4 @@ tests/ & third_party            # 13 GoogleTest suites
 ### Expected numerical differences
 
 - **Visualization timestamps** – Because we snapshot immediately after the 1 h leapfrog update, cadence boundaries appear as `n·vs + 1h` (e.g., Scenario 1 ends at 4382.04 days). This matches the “dump when `t ≥ n·vs`” rule.
-- **Final-state drift** – After 12 y (Scenario 1) or 1 y with >300 k bodies (Scenario 2) planets do not return exactly to their CSV entries due to barycentric framing, multi-body perturbations, and the θ = 1.05 Barnes–Hut approximation (~1e‑4 relative force error). Energy drift stays within tolerance, so these offsets are considered normal behavior.
+- **Final-state drift** – After 12 y (Scenario 1) or 1 y with >300 k bodies (Scenario 2) planets do not return exactly to their CSV entries due to barycentric framing, multi-body perturbations, and approximation error from the chosen solver (θ for Barnes–Hut or order p for FMM). Energy drift stays within tolerance, so these offsets are considered normal behavior.

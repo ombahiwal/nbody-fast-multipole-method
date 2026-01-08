@@ -20,17 +20,18 @@ set -x
 #   - Number of bodies
 #   - OpenMP thread count
 #   - MPI node count
-#   - Theta parameter
+#   - Accuracy parameter (theta for BH, order for FMM)
 #
 # Usage:
-#   sbatch benchmark/benchmark.sh [input_file] [dt] [t_end] [vs] [theta]
+#   sbatch benchmark/benchmark.sh [input_file] [dt] [t_end] [vs] [theta] [method] [fmm_order] [fmm_leaf] [fmm_depth]
+#   or set METHOD/FMM_ORDER/FMM_LEAF/FMM_DEPTH environment variables
 #
 # Defaults:
 #   input_file: data/scenario2_300000.csv
 #   dt: 1h
 #   t_end: 1d
 #   vs: 1d
-#   theta: 1.05
+#   theta: 1.05 (Barnes-Hut only)
 # =============================================================================
 
 # Script directory (project root)
@@ -67,6 +68,19 @@ dt=${2:-"1h"}
 t_end=${3:-"1d"}
 vs=${4:-"1d"}
 theta=${5:-"1.05"}
+method=${6:-${METHOD:-"fmm"}}
+fmm_order=${7:-${FMM_ORDER:-"4"}}
+fmm_leaf=${8:-${FMM_LEAF:-"100"}}
+fmm_depth=${9:-${FMM_DEPTH:-"-1"}}
+
+method=$(echo "$method" | tr '[:upper:]' '[:lower:]')
+if [ "$method" = "bh" ]; then
+    accuracy_label="theta"
+    fixed_accuracy="$theta"
+else
+    accuracy_label="order"
+    fixed_accuracy="$fmm_order"
+fi
 
 # Convert relative paths to absolute
 if [[ "$file" != /* ]]; then
@@ -97,7 +111,12 @@ scenario_save_path="$input_dir/${scenario_base}_save.csv"
 # Setup Benchmark Directory (absolute paths)
 sanitized_file=$(basename "$file" .csv | tr -c 'A-Za-z0-9' '_')
 timestamp=$(date +%Y%m%d_%H%M%S)
-benchmark_dir="$PROJECT_ROOT/benchmark/${sanitized_file}_dt_${dt}_tend_${t_end}_vs_${vs}_theta_${theta}"
+if [ "$method" = "bh" ]; then
+    accuracy_tag="theta_${theta}"
+else
+    accuracy_tag="p_${fmm_order}"
+fi
+benchmark_dir="$PROJECT_ROOT/benchmark/${sanitized_file}_dt_${dt}_tend_${t_end}_vs_${vs}_${method}_${accuracy_tag}"
 mkdir -p "$benchmark_dir/vs_outputs"
 
 # Data and Plot Files (absolute paths)
@@ -112,20 +131,27 @@ plot_nodes_file="$benchmark_dir/plot_nodes.png"
 
 data_theta_file="$benchmark_dir/data_theta.dat"
 plot_theta_file="$benchmark_dir/plot_theta.png"
-reference_state_file="$benchmark_dir/${scenario_base}_theta_reference.csv"
+reference_state_file="$benchmark_dir/${scenario_base}_${accuracy_label}_reference.csv"
 
 # Initialize data files with headers
 echo "bodies nodes threads total_time" > "$data_bodies_file"
 echo "nodes threads total_time speedup efficiency" > "$data_threads_file"
 echo "threads nodes total_time speedup efficiency" > "$data_nodes_file"
-echo "theta runtime distance_error energy_drift relative_energy_error" > "$data_theta_file"
+if [ "$method" = "bh" ]; then
+    echo "theta runtime distance_error energy_drift relative_energy_error" > "$data_theta_file"
+else
+    echo "order runtime distance_error energy_drift relative_energy_error" > "$data_theta_file"
+fi
 
 # Parameter Ranges
 body_counts=(1000 10000 50000 100000 200000 300000)
 node_counts=(1 2 3 4)
 thread_counts=(2 4 8 12 16 20 24 28 32)
-theta_values=(0.1 0.5 0.7 0.9 1.05 1.2 1.4 1.5 2.0)
-# remove theta 0.1 because it's too slow for testing
+if [ "$method" = "bh" ]; then
+    accuracy_values=(0.1 0.5 0.7 0.9 1.05 1.2 1.4 1.5 2.0)
+else
+    accuracy_values=(2 3 4 5 6 7)
+fi
 
 # Check if we're on cluster (SLURM) or local
 if [ -n "$SLURM_JOB_ID" ]; then
@@ -157,17 +183,24 @@ fi
 #   1. bodies
 #   2. nodes
 #   3. threads
-#   4. theta
+#   4. accuracy parameter (theta or order)
 # Returns:
 #   simulation_time total_time initial_energy final_energy energy_drift
 run_simulation() {
     local bodies=$1
     local nodes=$2
     local threads=$3
-    local current_theta=$4
+    local current_param=$4
 
     # Set the number of OpenMP threads
     export OMP_NUM_THREADS=$threads
+
+    local algo_args=""
+    if [ "$method" = "bh" ]; then
+        algo_args="--method bh --theta $current_param"
+    else
+        algo_args="--method fmm --fmm-p $current_param --fmm-leaf $fmm_leaf --fmm-depth $fmm_depth"
+    fi
 
     # Run the simulation and capture output
     local exit_code=0
@@ -181,20 +214,20 @@ run_simulation() {
             --cpus-per-task "$threads" \
             "$simulate_binary" \
             --file "$file" --dt "$dt" --t_end "$t_end" --vs "$vs" \
-            --vs_dir "$benchmark_dir/vs_outputs" --theta "$current_theta" --bodies "$bodies" --log 2>&1) || exit_code=$?
+            --vs_dir "$benchmark_dir/vs_outputs" $algo_args --bodies "$bodies" --log 2>&1) || exit_code=$?
         cd "$PROJECT_ROOT"
     else
         # Local MPI: scale ranks with the requested node count
         cd "$BUILD_DIR"
         simulation_output=$(mpirun -np "$nodes" "$simulate_binary" \
             --file "$file" --dt "$dt" --t_end "$t_end" --vs "$vs" \
-            --vs_dir "$benchmark_dir/vs_outputs" --theta "$current_theta" --bodies "$bodies" 2>&1) || exit_code=$?
+            --vs_dir "$benchmark_dir/vs_outputs" $algo_args --bodies "$bodies" 2>&1) || exit_code=$?
         cd "$PROJECT_ROOT"
     fi
 
     # Check if simulation failed
     if [ $exit_code -ne 0 ]; then
-        echo "Warning: Simulation failed with exit code $exit_code for theta=$current_theta" >&2
+        echo "Warning: Simulation failed with exit code $exit_code for ${accuracy_label}=$current_param" >&2
         echo "Last 20 lines of output:" >&2
         echo "$simulation_output" | tail -20 >&2
     fi
@@ -215,7 +248,7 @@ run_simulation() {
 
     # Debug output if metrics are missing
     if [ "$simulation_time" = "na" ] || [ "$total_time" = "na" ] || [ "$energy_drift" = "na" ]; then
-        echo "Warning: Missing metrics for bodies=$bodies nodes=$nodes threads=$threads theta=$current_theta" >&2
+        echo "Warning: Missing metrics for bodies=$bodies nodes=$nodes threads=$threads ${accuracy_label}=$current_param" >&2
         echo "SIMULATION_TIME found: $simulation_time" >&2
         echo "TOTAL_TIME found: $total_time" >&2
         echo "ENERGY_DRIFT found: $energy_drift" >&2
@@ -304,7 +337,8 @@ PY
 # =======================
 fixed_nodes=4
 fixed_threads=12
-fixed_theta=1.05
+# Accuracy parameter (theta for BH, order for FMM)
+fixed_param="$fixed_accuracy"
 # Extract body count from filename if possible, otherwise use default
 if [[ "$file" =~ scenario2_([0-9]+)\.csv ]]; then
     fixed_bodies=${BASH_REMATCH[1]}
@@ -313,9 +347,20 @@ else
     fixed_bodies=300000  # Default for new dataset
 fi
 
+cat > "$benchmark_dir/benchmark_meta.json" <<EOF
+{
+  "method": "$method",
+  "accuracy_label": "$accuracy_label",
+  "accuracy_value": "$fixed_param",
+  "fixed_nodes": $fixed_nodes,
+  "fixed_threads": $fixed_threads,
+  "fixed_bodies": $fixed_bodies
+}
+EOF
+
 echo "Starting Phase 1: Runtime vs. Number of Bodies"
 for bodies in "${body_counts[@]}"; do
-    metrics=$(run_simulation "$bodies" "$fixed_nodes" "$fixed_threads" "$fixed_theta")
+    metrics=$(run_simulation "$bodies" "$fixed_nodes" "$fixed_threads" "$fixed_param")
     total_time=$(echo "$metrics" | awk '{print $2}')
     echo "$bodies $fixed_nodes $fixed_threads $total_time" >> "$data_bodies_file"
 done
@@ -327,7 +372,7 @@ echo "Phase 1 completed."
 echo "Starting Phase 2: Runtime vs. OpenMP Threads"
 threads_base_time=""
 for threads in "${thread_counts[@]}"; do
-    metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$threads" "$fixed_theta")
+    metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$threads" "$fixed_param")
     total_time=$(echo "$metrics" | awk '{print $2}')
     if [ -z "$threads_base_time" ] && [ "$total_time" != "na" ]; then
         threads_base_time="$total_time"
@@ -378,7 +423,7 @@ echo "Phase 2 completed."
 echo "Starting Phase 3: Runtime vs. MPI Nodes"
 nodes_base_time=""
 for nodes in "${node_counts[@]}"; do
-    metrics=$(run_simulation "$fixed_bodies" "$nodes" "$fixed_threads" "$fixed_theta")
+    metrics=$(run_simulation "$fixed_bodies" "$nodes" "$fixed_threads" "$fixed_param")
     total_time=$(echo "$metrics" | awk '{print $2}')
     if [ -z "$nodes_base_time" ] && [ "$total_time" != "na" ]; then
         nodes_base_time="$total_time"
@@ -424,59 +469,62 @@ done
 echo "Phase 3 completed."
 
 # =======================
-# Phase 4: Runtime and Energy Drift vs. Theta
+# Phase 4: Runtime and Energy Drift vs. Accuracy
 # =======================
-echo "Starting Phase 4: Runtime and Energy Drift vs. Theta"
+echo "Starting Phase 4: Runtime and Energy Drift vs. $accuracy_label"
 
-# Sort theta_values in ascending order to identify the smallest theta
-sorted_theta_values=($(printf "%s\n" "${theta_values[@]}" | sort -n))
+# Sort accuracy values
+sorted_accuracy_values=($(printf "%s\n" "${accuracy_values[@]}" | sort -n))
 
-# Extract the smallest theta as the reference
-reference_theta=${sorted_theta_values[0]}
-echo "Reference theta: $reference_theta"
-echo "Note: Very small theta values (like 0.01) make the simulation much slower (close to O(N²) complexity)"
-echo "      This may cause timeouts or very long runtimes."
+# Choose reference (smallest theta or largest FMM order)
+if [ "$method" = "bh" ]; then
+    reference_param=${sorted_accuracy_values[0]}
+    attempt_values=("${sorted_accuracy_values[@]}")
+    echo "Reference $accuracy_label: $reference_param"
+    echo "Note: Very small theta values make the simulation much slower (close to O(N²) complexity)."
+else
+    last_index=$((${#sorted_accuracy_values[@]} - 1))
+    reference_param=${sorted_accuracy_values[$last_index]}
+    attempt_values=()
+    for ((i=last_index; i>=0; i--)); do
+        attempt_values+=("${sorted_accuracy_values[$i]}")
+    done
+    echo "Reference $accuracy_label: $reference_param"
+    echo "Note: Higher expansion orders are more accurate but slower."
+fi
 
-# Try to run the reference simulation, but allow fallback to next theta if it fails
+# Try to run the reference simulation, but allow fallback to next value if it fails
 reference_found=false
-for attempt_theta in "${sorted_theta_values[@]}"; do
-    echo "Attempting reference run with theta: $attempt_theta"
-    metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$attempt_theta")
+for attempt_param in "${attempt_values[@]}"; do
+    echo "Attempting reference run with $accuracy_label: $attempt_param"
+    metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$attempt_param")
     simulation_time_ref=$(echo "$metrics_ref" | awk '{print $1}')
     total_time_ref=$(echo "$metrics_ref" | awk '{print $2}')
     initial_energy_ref=$(echo "$metrics_ref" | awk '{print $3}')
     final_energy_ref=$(echo "$metrics_ref" | awk '{print $4}')
     energy_drift_ref=$(echo "$metrics_ref" | awk '{print $5}')
     
-    # Validate reference metrics
     if [ "$simulation_time_ref" != "na" ] && [ "$total_time_ref" != "na" ] && \
        [ "$energy_drift_ref" != "na" ]; then
-        reference_theta=$attempt_theta
+        reference_param=$attempt_param
         reference_found=true
-        echo "Reference run successful with theta: $reference_theta"
+        echo "Reference run successful with $accuracy_label: $reference_param"
         break
     else
-        echo "Warning: Reference run failed for theta=$attempt_theta, trying next value..." >&2
+        echo "Warning: Reference run failed for $accuracy_label=$attempt_param, trying next value..." >&2
     fi
 done
 
-# If no reference found, abort
 if [ "$reference_found" = false ]; then
-    echo "Error: Could not find a valid reference theta. All attempts failed." >&2
-    echo "This usually means:" >&2
-    echo "  1. The simulation failed or crashed for all theta values" >&2
-    echo "  2. The simulations timed out (very small theta values are extremely slow)" >&2
-    echo "  3. The simulation didn't produce expected output" >&2
-    echo "" >&2
+    echo "Error: Could not find a valid reference run. All attempts failed." >&2
     echo "Suggestions:" >&2
-    echo "  - Remove very small theta values (e.g., 0.01) from theta_values array" >&2
     echo "  - Reduce the number of bodies or simulation time" >&2
     echo "  - Check if the simulation binary exists and runs correctly" >&2
     echo "  - Verify input file exists: $file" >&2
     exit 1
 fi
 
-echo "Reference run completed: Theta=$reference_theta, TOTAL_TIME=$total_time_ref, ENERGY_DRIFT=$energy_drift_ref"
+echo "Reference run completed: $accuracy_label=$reference_param, TOTAL_TIME=$total_time_ref, ENERGY_DRIFT=$energy_drift_ref"
 
 if [ ! -f "$scenario_save_path" ]; then
     echo "Error: Expected final state file not found after reference run: $scenario_save_path" >&2
@@ -487,25 +535,22 @@ echo "Reference final state captured at $reference_state_file"
 
 # Record reference metrics with baseline errors (relative error = 1.0 for baseline)
 distance_error_ref="0.0"
-echo "$reference_theta $total_time_ref $distance_error_ref $energy_drift_ref 1.0" >> "$data_theta_file"
+echo "$reference_param $total_time_ref $distance_error_ref $energy_drift_ref 1.0" >> "$data_theta_file"
 
-# Run simulations for other thetas (skip the reference theta since we already ran it)
-for current_theta in "${sorted_theta_values[@]}"; do
-    # Skip if this is the reference theta (already recorded)
-    if [ "$current_theta" = "$reference_theta" ]; then
+# Run simulations for other accuracy values (skip the reference since we already ran it)
+for current_param in "${sorted_accuracy_values[@]}"; do
+    if [ "$current_param" = "$reference_param" ]; then
         continue
     fi
-    echo "Running benchmark simulation with Theta: $current_theta"
+    echo "Running benchmark simulation with $accuracy_label: $current_param"
 
-    metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$current_theta")
+    metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$current_param")
     simulation_time=$(echo "$metrics" | awk '{print $1}')
     total_time=$(echo "$metrics" | awk '{print $2}')
     initial_energy=$(echo "$metrics" | awk '{print $3}')
     final_energy=$(echo "$metrics" | awk '{print $4}')
     energy_drift=$(echo "$metrics" | awk '{print $5}')
 
-    # Compute relative error vs reference theta (slides requirement)
-    # Relative error = current_drift / reference_drift
     if [ "$energy_drift" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
         if ! relative_error=$(
 python3 - "$energy_drift" "$energy_drift_ref" <<'PY' 2>/dev/null
@@ -531,15 +576,14 @@ PY
     fi
 
     if [ ! -f "$scenario_save_path" ]; then
-        echo "Error: Expected final state file not found after theta=$current_theta run: $scenario_save_path" >&2
+        echo "Error: Expected final state file not found after $accuracy_label=$current_param run: $scenario_save_path" >&2
         exit 1
     fi
     distance_error=$(compute_distance_error "$reference_state_file" "$scenario_save_path")
 
-    echo "Theta: $current_theta, TOTAL_TIME: $total_time, Distance Error: $distance_error, Energy Drift: $energy_drift, Relative Error: $relative_error"
+    echo "$accuracy_label: $current_param, TOTAL_TIME: $total_time, Distance Error: $distance_error, Energy Drift: $energy_drift, Relative Error: $relative_error"
 
-    # Record the metrics
-    echo "$current_theta $total_time $distance_error $energy_drift $relative_error" >> "$data_theta_file"
+    echo "$current_param $total_time $distance_error $energy_drift $relative_error" >> "$data_theta_file"
 done
 
 echo "Phase 4 completed."
@@ -566,7 +610,7 @@ if [ -f "$data_bodies_file" ] && [ $(wc -l < "$data_bodies_file") -gt 1 ]; then
             gnuplot <<EOF
 set terminal pngcairo size 1200,800 enhanced font "Arial,12"
 set output "$plot_bodies_file"
-set title "Runtime vs. Number of Bodies\n(MPI Nodes: $fixed_nodes, OpenMP Threads: $fixed_threads, θ: $fixed_theta)"
+set title "Runtime vs. Number of Bodies\n(MPI Nodes: $fixed_nodes, OpenMP Threads: $fixed_threads, ${accuracy_label}: $fixed_param)"
 set xlabel "Number of Bodies"
 set ylabel "Total Time (s)"
 set grid
@@ -582,7 +626,7 @@ EOF
         gnuplot <<EOF
 set terminal pngcairo size 1200,800 enhanced font "Arial,12"
 set output "$plot_bodies_file"
-set title "Runtime vs. Number of Bodies\n(MPI Nodes: $fixed_nodes, OpenMP Threads: $fixed_threads, θ: $fixed_theta)"
+set title "Runtime vs. Number of Bodies\n(MPI Nodes: $fixed_nodes, OpenMP Threads: $fixed_threads, ${accuracy_label}: $fixed_param)"
 set xlabel "Number of Bodies"
 set ylabel "Total Time (s)"
 set grid
@@ -605,7 +649,7 @@ if [ -f "$data_threads_file" ] && [ $(wc -l < "$data_threads_file") -gt 1 ]; the
         gnuplot <<EOF
 set terminal pngcairo size 1200,800 enhanced font "Arial,12"
 set output "$plot_threads_file"
-set title "Speedup & Efficiency vs. OpenMP Threads\n(MPI Nodes: $fixed_nodes, Bodies: $fixed_bodies, θ: $fixed_theta)"
+set title "Speedup & Efficiency vs. OpenMP Threads\n(MPI Nodes: $fixed_nodes, Bodies: $fixed_bodies, ${accuracy_label}: $fixed_param)"
 set xlabel "OpenMP Threads"
 set ylabel "Speedup"
 set y2label "Efficiency (%)"
@@ -632,7 +676,7 @@ if [ -f "$data_nodes_file" ] && [ $(wc -l < "$data_nodes_file") -gt 1 ]; then
         gnuplot <<EOF
 set terminal pngcairo size 1200,800 enhanced font "Arial,12"
 set output "$plot_nodes_file"
-set title "Speedup & Efficiency vs. MPI Nodes\n(OpenMP Threads: $fixed_threads, Bodies: $fixed_bodies, θ: $fixed_theta)"
+set title "Speedup & Efficiency vs. MPI Nodes\n(OpenMP Threads: $fixed_threads, Bodies: $fixed_bodies, ${accuracy_label}: $fixed_param)"
 set xlabel "MPI Nodes"
 set ylabel "Speedup"
 set y2label "Efficiency (%)"
@@ -651,7 +695,7 @@ else
     echo "Warning: Insufficient data for nodes plot"
 fi
 
-# 4. Runtime and Energy Drift vs. Theta
+# 4. Runtime and Energy Drift vs. Accuracy
 if [ -f "$data_theta_file" ] && [ $(wc -l < "$data_theta_file") -gt 1 ]; then
     # Enhanced plotter already called above for all plots, just verify
     if [ ! -f "$plot_theta_file" ]; then
@@ -659,8 +703,8 @@ if [ -f "$data_theta_file" ] && [ $(wc -l < "$data_theta_file") -gt 1 ]; then
         gnuplot <<EOF
 set terminal pngcairo size 1200,800 enhanced font "Arial,12"
 set output "$plot_theta_file"
-set title "Runtime and Energy Drift vs. Theta (θ)\n(Bodies: $fixed_bodies, Nodes: $fixed_nodes, Threads: $fixed_threads)"
-set xlabel "Theta (θ)"
+set title "Runtime and Energy Drift vs. ${accuracy_label}\n(Bodies: $fixed_bodies, Nodes: $fixed_nodes, Threads: $fixed_threads)"
+set xlabel "${accuracy_label}"
 set ylabel "Runtime (s)"
 set y2label "Distance / Energy / Relative Error"
 set grid
@@ -676,7 +720,7 @@ EOF
         echo "Plot generated: $plot_theta_file"
     fi
 else
-    echo "Warning: Insufficient data for theta plot"
+    echo "Warning: Insufficient data for accuracy plot"
 fi
 
 echo ""

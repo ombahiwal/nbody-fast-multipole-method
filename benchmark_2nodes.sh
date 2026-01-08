@@ -44,6 +44,19 @@ dt=${2:-"1h"}
 t_end=${3:-"1d"}
 vs=${4:-"1d"}
 theta=${5:-"1.05"}
+method=${6:-${METHOD:-"fmm"}}
+fmm_order=${7:-${FMM_ORDER:-"4"}}
+fmm_leaf=${8:-${FMM_LEAF:-"100"}}
+fmm_depth=${9:-${FMM_DEPTH:-"-1"}}
+
+method=$(echo "$method" | tr '[:upper:]' '[:lower:]')
+if [ "$method" = "bh" ]; then
+    accuracy_label="theta"
+    fixed_accuracy="$theta"
+else
+    accuracy_label="order"
+    fixed_accuracy="$fmm_order"
+fi
 
 if [[ "$file" != /* ]]; then
     file="$PROJECT_ROOT/$file"
@@ -69,7 +82,12 @@ scenario_save_path="$input_dir/${scenario_base}_save.csv"
 
 sanitized_file=$(basename "$file" .csv | tr -c 'A-Za-z0-9' '_')
 timestamp=$(date +%Y%m%d_%H%M%S)
-benchmark_dir="$PROJECT_ROOT/benchmark/${sanitized_file}_2nodes_dt_${dt}_tend_${t_end}_vs_${vs}_theta_${theta}_$timestamp"
+if [ "$method" = "bh" ]; then
+    accuracy_tag="theta_${theta}"
+else
+    accuracy_tag="p_${fmm_order}"
+fi
+benchmark_dir="$PROJECT_ROOT/benchmark/${sanitized_file}_2nodes_dt_${dt}_tend_${t_end}_vs_${vs}_${method}_${accuracy_tag}_$timestamp"
 mkdir -p "$benchmark_dir/vs_outputs"
 
 data_bodies_file="$benchmark_dir/data_bodies.dat"
@@ -83,17 +101,25 @@ plot_nodes_file="$benchmark_dir/plot_nodes.png"
 
 data_theta_file="$benchmark_dir/data_theta.dat"
 plot_theta_file="$benchmark_dir/plot_theta.png"
-reference_state_file="$benchmark_dir/${scenario_base}_theta_reference.csv"
+reference_state_file="$benchmark_dir/${scenario_base}_${accuracy_label}_reference.csv"
 
 echo "bodies nodes threads total_time" > "$data_bodies_file"
 echo "nodes threads total_time speedup efficiency" > "$data_threads_file"
 echo "threads nodes total_time speedup efficiency" > "$data_nodes_file"
-echo "theta runtime distance_error energy_drift relative_energy_error" > "$data_theta_file"
+if [ "$method" = "bh" ]; then
+    echo "theta runtime distance_error energy_drift relative_energy_error" > "$data_theta_file"
+else
+    echo "order runtime distance_error energy_drift relative_energy_error" > "$data_theta_file"
+fi
 
 body_counts=(1000 10000 50000 100000 200000 300000)
 node_counts=(1 2)
 thread_counts=(2 4 8 12 16 24 28 32)
-theta_values=(0.7 0.9 1.05 1.2 1.4 1.5 2.0)
+if [ "$method" = "bh" ]; then
+    accuracy_values=(0.7 0.9 1.05 1.2 1.4 1.5 2.0)
+else
+    accuracy_values=(2 3 4 5 6)
+fi
 
 if [ -n "$SLURM_JOB_ID" ]; then
     RUN_CMD="srun --exclusive -N"
@@ -120,27 +146,34 @@ run_simulation() {
     local bodies=$1
     local nodes=$2
     local threads=$3
-    local current_theta=$4
+    local current_param=$4
 
     export OMP_NUM_THREADS=$threads
+
+    local algo_args=""
+    if [ "$method" = "bh" ]; then
+        algo_args="--method bh --theta $current_param"
+    else
+        algo_args="--method fmm --fmm-p $current_param --fmm-leaf $fmm_leaf --fmm-depth $fmm_depth"
+    fi
 
     local exit_code=0
     if [ "$IS_CLUSTER" = true ]; then
         cd "$BUILD_DIR"
         simulation_output=$($RUN_CMD "$nodes" "$simulate_binary" \
             --file "$file" --dt "$dt" --t_end "$t_end" --vs "$vs" \
-            --vs_dir "$benchmark_dir/vs_outputs" --theta "$current_theta" --bodies "$bodies" --log 2>&1) || exit_code=$?
+            --vs_dir "$benchmark_dir/vs_outputs" $algo_args --bodies "$bodies" --log 2>&1) || exit_code=$?
         cd "$PROJECT_ROOT"
     else
         cd "$BUILD_DIR"
         simulation_output=$($RUN_CMD 1 "$simulate_binary" \
             --file "$file" --dt "$dt" --t_end "$t_end" --vs "$vs" \
-            --vs_dir "$benchmark_dir/vs_outputs" --theta "$current_theta" --bodies "$bodies" 2>&1) || exit_code=$?
+            --vs_dir "$benchmark_dir/vs_outputs" $algo_args --bodies "$bodies" 2>&1) || exit_code=$?
         cd "$PROJECT_ROOT"
     fi
 
     if [ $exit_code -ne 0 ]; then
-        echo "Warning: Simulation failed with exit code $exit_code for theta=$current_theta" >&2
+        echo "Warning: Simulation failed with exit code $exit_code for ${accuracy_label}=$current_param" >&2
         echo "$simulation_output" | tail -20 >&2
     fi
 
@@ -157,7 +190,7 @@ run_simulation() {
     energy_drift=${energy_drift:-na}
 
     if [ "$simulation_time" = "na" ] || [ "$total_time" = "na" ] || [ "$energy_drift" = "na" ]; then
-        echo "Warning: Missing metrics for bodies=$bodies nodes=$nodes threads=$threads theta=$current_theta" >&2
+        echo "Warning: Missing metrics for bodies=$bodies nodes=$nodes threads=$threads ${accuracy_label}=$current_param" >&2
         echo "$simulation_output" | tail -10 >&2
     fi
 
@@ -237,16 +270,27 @@ PY
 
 fixed_nodes=2
 fixed_threads=8
-fixed_theta=1.05
+fixed_param="$fixed_accuracy"
 if [[ "$file" =~ scenario2_([0-9]+)\.csv ]]; then
     fixed_bodies=${BASH_REMATCH[1]}
 else
     fixed_bodies=300000
 fi
 
+cat > "$benchmark_dir/benchmark_meta.json" <<EOF
+{
+  "method": "$method",
+  "accuracy_label": "$accuracy_label",
+  "accuracy_value": "$fixed_param",
+  "fixed_nodes": $fixed_nodes,
+  "fixed_threads": $fixed_threads,
+  "fixed_bodies": $fixed_bodies
+}
+EOF
+
 echo "Starting Phase 1: Runtime vs. Number of Bodies"
 for bodies in "${body_counts[@]}"; do
-    metrics=$(run_simulation "$bodies" "$fixed_nodes" "$fixed_threads" "$fixed_theta")
+    metrics=$(run_simulation "$bodies" "$fixed_nodes" "$fixed_threads" "$fixed_param")
     total_time=$(echo "$metrics" | awk '{print $2}')
     echo "$bodies $fixed_nodes $fixed_threads $total_time" >> "$data_bodies_file"
 done
@@ -255,7 +299,7 @@ echo "Phase 1 completed."
 echo "Starting Phase 2: Runtime vs. OpenMP Threads"
 threads_base_time=""
 for threads in "${thread_counts[@]}"; do
-    metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$threads" "$fixed_theta")
+    metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$threads" "$fixed_param")
     total_time=$(echo "$metrics" | awk '{print $2}')
     if [ -z "$threads_base_time" ] && [ "$total_time" != "na" ]; then
         threads_base_time="$total_time"
@@ -303,7 +347,7 @@ echo "Phase 2 completed."
 echo "Starting Phase 3: Runtime vs. MPI Nodes (1-2 nodes only)"
 nodes_base_time=""
 for nodes in "${node_counts[@]}"; do
-    metrics=$(run_simulation "$fixed_bodies" "$nodes" "$fixed_threads" "$fixed_theta")
+    metrics=$(run_simulation "$fixed_bodies" "$nodes" "$fixed_threads" "$fixed_param")
     total_time=$(echo "$metrics" | awk '{print $2}')
     if [ -z "$nodes_base_time" ] && [ "$total_time" != "na" ]; then
         nodes_base_time="$total_time"
@@ -348,25 +392,36 @@ PY
 done
 echo "Phase 3 completed."
 
-echo "Starting Phase 4: Runtime and Energy Drift vs. Theta"
-sorted_theta_values=($(printf "%s\n" "${theta_values[@]}" | sort -n))
-reference_theta=${sorted_theta_values[0]}
+echo "Starting Phase 4: Runtime and Energy Drift vs. $accuracy_label"
+sorted_accuracy_values=($(printf "%s\n" "${accuracy_values[@]}" | sort -n))
+if [ "$method" = "bh" ]; then
+    reference_param=${sorted_accuracy_values[0]}
+    attempt_values=("${sorted_accuracy_values[@]}")
+else
+    last_index=$((${#sorted_accuracy_values[@]} - 1))
+    reference_param=${sorted_accuracy_values[$last_index]}
+    attempt_values=()
+    for ((i=last_index; i>=0; i--)); do
+        attempt_values+=("${sorted_accuracy_values[$i]}")
+    done
+fi
+
 reference_found=false
-for attempt_theta in "${sorted_theta_values[@]}"; do
-    metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$attempt_theta")
+for attempt_param in "${attempt_values[@]}"; do
+    metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$attempt_param")
     simulation_time_ref=$(echo "$metrics_ref" | awk '{print $1}')
     total_time_ref=$(echo "$metrics_ref" | awk '{print $2}')
     energy_drift_ref=$(echo "$metrics_ref" | awk '{print $5}')
     if [ "$simulation_time_ref" != "na" ] && [ "$total_time_ref" != "na" ] && \
        [ "$energy_drift_ref" != "na" ]; then
-        reference_theta=$attempt_theta
+        reference_param=$attempt_param
         reference_found=true
         break
     fi
 done
 
 if [ "$reference_found" = false ]; then
-    echo "Error: Could not find a valid reference theta." >&2
+    echo "Error: Could not find a valid reference run." >&2
     exit 1
 fi
 
@@ -376,17 +431,17 @@ if [ ! -f "$scenario_save_path" ]; then
 fi
 cp "$scenario_save_path" "$reference_state_file"
 distance_error_ref="0.0"
-echo "$reference_theta $total_time_ref $distance_error_ref $energy_drift_ref 1.0" >> "$data_theta_file"
+echo "$reference_param $total_time_ref $distance_error_ref $energy_drift_ref 1.0" >> "$data_theta_file"
 
-for current_theta in "${sorted_theta_values[@]}"; do
-    if [ "$current_theta" = "$reference_theta" ]; then
+for current_param in "${sorted_accuracy_values[@]}"; do
+    if [ "$current_param" = "$reference_param" ]; then
         continue
     fi
-    metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$current_theta")
+    metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$current_param")
     total_time=$(echo "$metrics" | awk '{print $2}')
     energy_drift=$(echo "$metrics" | awk '{print $5}')
     if [ ! -f "$scenario_save_path" ]; then
-        echo "Error: Expected final state file not found after theta=$current_theta run: $scenario_save_path" >&2
+        echo "Error: Expected final state file not found after ${accuracy_label}=$current_param run: $scenario_save_path" >&2
         exit 1
     fi
     distance_error=$(compute_distance_error "$reference_state_file" "$scenario_save_path")
@@ -409,7 +464,7 @@ PY
     else
         relative_error="na"
     fi
-    echo "$current_theta $total_time $distance_error $energy_drift $relative_error" >> "$data_theta_file"
+    echo "$current_param $total_time $distance_error $energy_drift $relative_error" >> "$data_theta_file"
 done
 
 echo "Generating plots..."
@@ -472,8 +527,8 @@ if [ -f "$data_theta_file" ] && [ $(wc -l < "$data_theta_file") -gt 1 ]; then
     gnuplot <<EOF
 set terminal pngcairo size 1200,800 enhanced font "Arial,12"
 set output "$plot_theta_file"
-set title "Runtime, Distance & Error vs. Theta (2 nodes)"
-set xlabel "Theta (θ)"
+set title "Runtime, Distance & Error vs. ${accuracy_label} (2 nodes)"
+set xlabel "${accuracy_label}"
 set ylabel "Runtime (s)"
 set y2label "Distance / Energy / Relative Error"
 set grid

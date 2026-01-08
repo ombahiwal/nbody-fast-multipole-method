@@ -40,6 +40,10 @@ add_executable(test_barnes_hut test_barnes_hut.cpp ../src/barnes_hut.cpp ../src/
 target_link_libraries(test_barnes_hut PRIVATE solar_system_lib gtest gtest_main)
 add_test(NAME test_barnes_hut COMMAND test_barnes_hut)
 
+add_executable(test_fmm test_fmm.cpp)
+target_link_libraries(test_fmm PRIVATE solar_system_lib gtest gtest_main)
+add_test(NAME test_fmm COMMAND test_fmm)
+
 
 add_executable(test_parallel_omp test_parallel_omp.cpp ../src/barnes_hut.cpp ../src/octree.cpp)
 target_link_libraries(test_parallel_omp PRIVATE solar_system_lib gtest gtest_main)
@@ -91,6 +95,7 @@ if (LCOV_PATH AND GENHTML_PATH)
             test_integration
             test_octree
             test_barnes_hut
+            test_fmm
             test_parallel_omp
             test_parallel_mpi
             test_kepler_conversion

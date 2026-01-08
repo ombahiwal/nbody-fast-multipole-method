@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Generate the four slide-ready performance panels (bodies, threads, nodes, theta)
+Generate the four slide-ready performance panels (bodies, threads, nodes, accuracy)
 from a benchmark run directory produced by benchmark.sh or benchmark_2nodes.sh.
 
 The output is a single PNG containing the 2x2 grid used throughout the slides,
@@ -12,6 +12,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 from typing import Optional
+import json
 
 import numpy as np
 import matplotlib
@@ -157,7 +158,7 @@ def plot_nodes(ax: plt.Axes, data: np.ndarray) -> None:
     )
 
 
-def plot_theta(ax: plt.Axes, data: np.ndarray) -> None:
+def plot_theta(ax: plt.Axes, data: np.ndarray, accuracy_label: str) -> None:
     theta = data[:, 0]
     runtime = data[:, 1]
     distance = data[:, 2] if data.shape[1] >= 3 else None
@@ -169,9 +170,9 @@ def plot_theta(ax: plt.Axes, data: np.ndarray) -> None:
         distance = distance[order]
 
     ax.plot(theta, runtime, "o-", linewidth=2.2, color="#1f77b4", label="Runtime")
-    ax.set_xlabel("θ")
+    ax.set_xlabel(accuracy_label)
     ax.set_ylabel("Runtime [s]")
-    ax.set_title("θ Trade-off", fontweight="bold")
+    ax.set_title(f"{accuracy_label} Trade-off", fontweight="bold")
     ax.grid(True, linestyle="--", alpha=0.35)
 
     if distance is not None:
@@ -192,15 +193,27 @@ def plot_theta(ax: plt.Axes, data: np.ndarray) -> None:
     else:
         ax.legend(loc="upper right", fontsize=7)
 
+    is_theta = accuracy_label.lower().startswith("theta") or "θ" in accuracy_label
     if distance is not None:
-        explanation = (
-            f"Interpretation: θ={theta[0]:.2f} is most accurate but slowest.\n"
-            f"Runtime drops {runtime[0]/runtime[-1]:.1f}× by θ={theta[-1]:.2f}, "
-            "while the distance error grows\n"
-            f"from {distance[0]:.1e} to {distance[-1]:.1e}. Choose θ≈1.0 for balance."
-        )
+        if is_theta:
+            explanation = (
+                f"Interpretation: θ={theta[0]:.2f} is most accurate but slowest.\n"
+                f"Runtime drops {runtime[0]/runtime[-1]:.1f}× by θ={theta[-1]:.2f}, "
+                "while the distance error grows\n"
+                f"from {distance[0]:.1e} to {distance[-1]:.1e}. Choose θ≈1.0 for balance."
+            )
+        else:
+            explanation = (
+                f"Interpretation: order={theta[-1]:.0f} is most accurate but slowest.\n"
+                f"Runtime rises {runtime[-1]/runtime[0]:.1f}× from order={theta[0]:.0f}, "
+                "while the distance error drops\n"
+                f"from {distance[0]:.1e} to {distance[-1]:.1e}. Choose p≈4 for balance."
+            )
     else:
-        explanation = "Runtime decreases as θ increases because the Barnes–Hut tree is pruned more aggressively."
+        if is_theta:
+            explanation = "Runtime decreases as θ increases because the Barnes–Hut tree is pruned more aggressively."
+        else:
+            explanation = "Runtime increases with order because more expansion terms are evaluated."
 
     ax.text(
         0.02,
@@ -227,6 +240,14 @@ def main() -> int:
     data_threads = load_numeric_table(benchmark_dir / "data_threads.dat")
     data_nodes = load_numeric_table(benchmark_dir / "data_nodes.dat")
     data_theta = load_numeric_table(benchmark_dir / "data_theta.dat")
+    accuracy_label = "θ"
+    meta_path = benchmark_dir / "benchmark_meta.json"
+    if meta_path.exists():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            accuracy_label = str(meta.get("accuracy_label", accuracy_label))
+        except Exception:
+            pass
 
     fig, axes = plt.subplots(2, 2, figsize=(15, 10))
 
@@ -246,9 +267,9 @@ def main() -> int:
         annotate_missing(axes[1, 0], "No nodes data")
 
     if data_theta is not None:
-        plot_theta(axes[1, 1], data_theta)
+        plot_theta(axes[1, 1], data_theta, accuracy_label)
     else:
-        annotate_missing(axes[1, 1], "No theta data")
+        annotate_missing(axes[1, 1], "No accuracy data")
 
     fig.suptitle(
         f"Benchmark Summary: {benchmark_dir.name}",
@@ -265,4 +286,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

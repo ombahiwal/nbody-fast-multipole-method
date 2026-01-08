@@ -8,9 +8,12 @@
 #include <cmath>
 #include <sstream>
 #include <iomanip>
+#include <algorithm>
+#include <cctype>
 #include "body.h"
 #include "io.h"
 #include "barnes_hut.h"
+#include "fmm.h"
 #include "octree_pool.h"
 #include "integration.h"
 #include "octree.h"
@@ -66,6 +69,10 @@ int main(int argc, char* argv[]) {
     double vs_val = 1.0;          // visualization step in days
     std::string vs_dir = "sim";   // output directory for visualization data
     std::string filename;         // input filename
+    std::string method = "fmm";   // force algorithm: fmm or bh
+    int fmm_order = 4;            // FMM expansion order
+    int fmm_leaf = 100;           // FMM max bodies per leaf
+    int fmm_depth = -1;           // FMM fixed depth override (-1 = auto)
 
     std::string dt_str;
     std::string t_end_str;
@@ -74,7 +81,7 @@ int main(int argc, char* argv[]) {
 
     try {
         // set up command-line options using cxxopts
-        cxxopts::Options options(argv[0], "n-body simulation with mpi & barnes-hut");
+        cxxopts::Options options(argv[0], "n-body simulation with mpi & fmm/barnes-hut");
         options.add_options()
             // define command-line options
             ("f,file", "input file", cxxopts::value<std::string>())
@@ -82,7 +89,11 @@ int main(int argc, char* argv[]) {
             ("t,t_end", "end time (e.g., 1y)", cxxopts::value<std::string>()->default_value("1y"))
             ("v,vs", "visualization step", cxxopts::value<std::string>()->default_value("1d"))
             ("o,vs_dir", "output directory", cxxopts::value<std::string>()->default_value("sim"))
-            ("theta", "barnes-hut parameter", cxxopts::value<double>()->default_value("0.5"))
+            ("method", "force algorithm: fmm or bh", cxxopts::value<std::string>()->default_value("fmm"))
+            ("theta", "barnes-hut parameter (bh only)", cxxopts::value<double>()->default_value("0.5"))
+            ("fmm-p", "fmm expansion order", cxxopts::value<int>()->default_value("4"))
+            ("fmm-leaf", "fmm max bodies per leaf", cxxopts::value<int>()->default_value("100"))
+            ("fmm-depth", "fmm fixed depth override (-1 = auto)", cxxopts::value<int>()->default_value("-1"))
             ("s,softening", "softening parameter", cxxopts::value<double>()->default_value("1e-11"))
             ("b,bodies", "number of bodies to simulate", cxxopts::value<int>()->default_value("-1"))
             ("log", "enable logging")
@@ -117,7 +128,11 @@ int main(int argc, char* argv[]) {
         t_end_str = result["t_end"].as<std::string>();
         vs_str = result["vs"].as<std::string>();
         vs_dir = result["vs_dir"].as<std::string>();
+        method = result["method"].as<std::string>();
         theta = result["theta"].as<double>();
+        fmm_order = result["fmm-p"].as<int>();
+        fmm_leaf = result["fmm-leaf"].as<int>();
+        fmm_depth = result["fmm-depth"].as<int>();
         softening = result["softening"].as<double>();
         body_count = result["bodies"].as<int>();
 
@@ -125,9 +140,26 @@ int main(int argc, char* argv[]) {
         t_end_val = parseTime(t_end_str);
         vs_val = parseTime(vs_str);
 
+        std::transform(method.begin(), method.end(), method.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
         // validate parameters
-        if (dt_val <= 0 || t_end_val <= 0 || vs_val <= 0 || theta <= 0 || softening < 0) {
+        if (dt_val <= 0 || t_end_val <= 0 || vs_val <= 0 || softening < 0) {
             throw std::invalid_argument("invalid or missing parameters.");
+        }
+        if (method != "fmm" && method != "bh") {
+            throw std::invalid_argument("invalid --method (use fmm or bh).");
+        }
+        if (method == "bh" && theta <= 0) {
+            throw std::invalid_argument("invalid --theta for Barnes-Hut.");
+        }
+        if (method == "fmm") {
+            if (fmm_order <= 0 || fmm_leaf <= 0) {
+                throw std::invalid_argument("invalid fmm parameters (order and leaf must be positive).");
+            }
+            if (fmm_depth < -1) {
+                throw std::invalid_argument("invalid fmm depth (use -1 for auto or >= 0).");
+            }
         }
     } catch (const std::exception& e) {
         // handle exceptions during argument parsing
@@ -143,7 +175,12 @@ int main(int argc, char* argv[]) {
     if (rank == 0) {
         LOG(0, "simulation parameters:");
         LOG(0, "  file: " << filename << ", dt: " << dt_str << ", t_end: " << t_end_str);
-        LOG(0, "  theta: " << theta << ", softening: " << softening);
+        LOG(0, "  method: " << method << ", softening: " << softening);
+        if (method == "bh") {
+            LOG(0, "  theta: " << theta);
+        } else {
+            LOG(0, "  fmm order: " << fmm_order << ", fmm leaf: " << fmm_leaf << ", fmm depth: " << fmm_depth);
+        }
         LOG(0, "  visualization every " << vs_str << " to " << vs_dir);
         if (body_count > 0) {
             LOG(0, "  limiting number of bodies to " << body_count);
@@ -194,27 +231,35 @@ int main(int argc, char* argv[]) {
         orbit_classes.resize(num_bodies);
     }
 
-    // Initialize octree and memory pool for Barnes-Hut
+    // Initialize algorithm-specific structures
     size_t pool_size = std::min(static_cast<size_t>(65536), std::max(static_cast<size_t>(8192), static_cast<size_t>(num_bodies / 20)));
     OctreeNode* octree_root = nullptr;
     OctreeNodePool* octree_pool = nullptr;
+    FmmTree* fmm_tree = nullptr;
+    FmmParameters fmm_params;
+    fmm_params.order = fmm_order;
+    fmm_params.max_leaf_bodies = fmm_leaf;
+    fmm_params.max_depth = fmm_depth;
+    fmm_params.softening = softening;
 
-    bool enable_octree_pool = true;
-#ifdef _OPENMP
-    enable_octree_pool = (omp_get_max_threads() <= 1);
-#endif
+    if (method == "bh") {
+        bool enable_octree_pool = true;
+    #ifdef _OPENMP
+        enable_octree_pool = (omp_get_max_threads() <= 1);
+    #endif
 
-    if (enable_octree_pool) {
-        try {
-            octree_pool = new OctreeNodePool(pool_size);
-        } catch (const std::bad_alloc& e) {
-            if (rank == 0) {
-                std::cerr << "ERROR: Failed to allocate memory pool: " << e.what() << std::endl;
+        if (enable_octree_pool) {
+            try {
+                octree_pool = new OctreeNodePool(pool_size);
+            } catch (const std::bad_alloc& e) {
+                if (rank == 0) {
+                    std::cerr << "ERROR: Failed to allocate memory pool: " << e.what() << std::endl;
+                }
+                MPI_Abort(MPI_COMM_WORLD, 1);
             }
-            MPI_Abort(MPI_COMM_WORLD, 1);
+        } else if (rank == 0 && logging_enabled) {
+            LOG(0, "Octree memory pool disabled for multi-threaded build to avoid shared-state contention.");
         }
-    } else if (rank == 0 && logging_enabled) {
-        LOG(0, "Octree memory pool disabled for multi-threaded build to avoid shared-state contention.");
     }
 
     // broadcast masses and positions to all processes
@@ -346,14 +391,27 @@ int main(int argc, char* argv[]) {
 
     // compute initial accelerations
     std::vector<Acceleration> local_accelerations(local_n);
-    computeAccelerations(masses, positions, local_masses, local_positions, local_accelerations, G, theta, softening, octree_root, octree_pool);
+    if (method == "bh") {
+        computeAccelerations(masses, positions, local_masses, local_positions, local_accelerations,
+                             G, theta, softening, octree_root, octree_pool);
+    } else {
+        computeAccelerationsFMM(masses, positions, local_masses, local_positions, local_accelerations,
+                                G, fmm_tree, fmm_params);
+    }
 
     // Track initial energy for conservation check
     double initial_kinetic = 0.0, initial_potential = 0.0, initial_total = 0.0, initial_virial = 0.0;
-    computeGlobalEnergiesParallel(masses, positions, local_velocities, G,
-                                rank, size, displs, sendcounts, local_n,
-                                initial_kinetic, initial_potential, initial_total, initial_virial,
-                                octree_root, theta, softening);
+    if (method == "bh") {
+        computeGlobalEnergiesParallel(masses, positions, local_velocities, G,
+                                    rank, size, displs, sendcounts, local_n,
+                                    initial_kinetic, initial_potential, initial_total, initial_virial,
+                                    octree_root, theta, softening);
+    } else {
+        computeGlobalEnergiesParallelFMM(masses, positions, local_positions, local_velocities, G,
+                                         rank, size, displs, sendcounts, local_n,
+                                         initial_kinetic, initial_potential, initial_total, initial_virial,
+                                         fmm_tree);
+    }
     if (rank == 0) {
         LOG(0, "Initial energy - KE: " << initial_kinetic << ", PE: " << initial_potential << ", Total: " << initial_total);
     }
@@ -364,10 +422,17 @@ int main(int argc, char* argv[]) {
         double total_energy = 0.0;
         double virial_equilibrium = 0.0;
 
-        computeGlobalEnergiesParallel(masses, positions, local_velocities, G,
-                                      rank, size, displs, sendcounts, local_n,
-                                      kinetic_energy, potential_energy, total_energy, virial_equilibrium,
-                                      octree_root, theta, softening);
+        if (method == "bh") {
+            computeGlobalEnergiesParallel(masses, positions, local_velocities, G,
+                                          rank, size, displs, sendcounts, local_n,
+                                          kinetic_energy, potential_energy, total_energy, virial_equilibrium,
+                                          octree_root, theta, softening);
+        } else {
+            computeGlobalEnergiesParallelFMM(masses, positions, local_positions, local_velocities, G,
+                                             rank, size, displs, sendcounts, local_n,
+                                             kinetic_energy, potential_energy, total_energy, virial_equilibrium,
+                                             fmm_tree);
+        }
 
         int body_id_offset = displs[rank];
         writeVTPFile(rank, vs_counter,
@@ -403,7 +468,13 @@ int main(int argc, char* argv[]) {
                        MPI_COMM_WORLD);
 
         // compute new accelerations based on updated positions
-        computeAccelerations(masses, positions, local_masses, local_positions, local_accelerations, G, theta, softening, octree_root, octree_pool);
+        if (method == "bh") {
+            computeAccelerations(masses, positions, local_masses, local_positions, local_accelerations,
+                                 G, theta, softening, octree_root, octree_pool);
+        } else {
+            computeAccelerationsFMM(masses, positions, local_masses, local_positions, local_accelerations,
+                                    G, fmm_tree, fmm_params);
+        }
 
         // update velocities by another half step using new accelerations
         #pragma omp parallel for schedule(static)
@@ -442,31 +513,41 @@ int main(int argc, char* argv[]) {
     MPI_Reduce(&local_sum_y, &summed_dist_y, 1, MPI_DOUBLE, MPI_SUM, 0, MPI_COMM_WORLD);
     MPI_Reduce(&local_sum_z, &summed_dist_z, 1, MPI_DOUBLE, MPI_SUM, 0, MPI_COMM_WORLD);
 
-    // CRITICAL: Compute final energy BEFORE destroying octree (to use O(N log N) Barnes-Hut)
-    // If we destroy octree first, energy calculation falls back to O(N²) which is infeasible for 10⁶ bodies
+    // CRITICAL: Compute final energy BEFORE destroying the tree (to avoid O(N²) fallback)
     double final_kinetic = 0.0, final_potential = 0.0, final_total = 0.0, final_virial = 0.0;
-    computeGlobalEnergiesParallel(masses, positions, local_velocities, G,
-                                rank, size, displs, sendcounts, local_n,
-                                final_kinetic, final_potential, final_total, final_virial,
-                                octree_root, theta, softening);
+    if (method == "bh") {
+        computeGlobalEnergiesParallel(masses, positions, local_velocities, G,
+                                    rank, size, displs, sendcounts, local_n,
+                                    final_kinetic, final_potential, final_total, final_virial,
+                                    octree_root, theta, softening);
+    } else {
+        computeGlobalEnergiesParallelFMM(masses, positions, local_positions, local_velocities, G,
+                                         rank, size, displs, sendcounts, local_n,
+                                         final_kinetic, final_potential, final_total, final_virial,
+                                         fmm_tree);
+    }
     
     // Compute energy conservation error (relative energy drift)
     double energy_drift = std::abs(final_total - initial_total) / std::abs(initial_total);
 
-    // Clean up octree and memory pool AFTER energy computation
-    if (octree_root != nullptr) {
-        if (octree_pool != nullptr) {
-            octree_root->clear(octree_pool);
-            octree_pool->deallocate(octree_root);
-        } else {
-            octree_root->clear();
-            delete octree_root;
+    // Clean up algorithm-specific structures AFTER energy computation
+    if (method == "bh") {
+        if (octree_root != nullptr) {
+            if (octree_pool != nullptr) {
+                octree_root->clear(octree_pool);
+                octree_pool->deallocate(octree_root);
+            } else {
+                octree_root->clear();
+                delete octree_root;
+            }
+            octree_root = nullptr;
         }
-        octree_root = nullptr;
+
+        delete octree_pool;
+        octree_pool = nullptr;
+    } else {
+        destroyFmmTree(fmm_tree);
     }
-    
-    delete octree_pool;
-    octree_pool = nullptr;
 
     // Output timing and energy metrics
     if (rank == 0) {

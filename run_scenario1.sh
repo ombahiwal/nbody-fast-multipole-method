@@ -105,7 +105,9 @@ echo "  dt:             1h"
 echo "  t_end:          12y"
 echo "  vs:             2d"
 echo "  vs_dir:         sim_s1"
-echo "  theta:          1.05"
+echo "  method:         fmm"
+echo "  fmm_p:          4"
+echo "  fmm_leaf:       100"
 echo ""
 
 # Create output directory if it doesn't exist
@@ -128,7 +130,7 @@ echo "    --dt 1h \\"
 echo "    --t_end 12y \\"
 echo "    --vs 2d \\"
 echo "    --vs_dir sim_s1 \\"
-echo "    --theta 1.05"
+echo "    --method fmm --fmm-p 4 --fmm-leaf 100"
 echo ""
 
 # Run simulation with timing
@@ -143,7 +145,7 @@ if [ -n "$SLURM_JOB_ID" ]; then
         --t_end 12y \
         --vs 2d \
         --vs_dir sim_s1 \
-        --theta 1.05
+        --method fmm --fmm-p 4 --fmm-leaf 100
     EXIT_CODE=$?
 else
     # Direct execution - explicitly request 4 nodes
@@ -154,7 +156,7 @@ else
         --t_end 12y \
         --vs 2d \
         --vs_dir sim_s1 \
-        --theta 1.05
+        --method fmm --fmm-p 4 --fmm-leaf 100
     EXIT_CODE=$?
 fi
 END_TIME=$(date +%s)
@@ -220,4 +222,3 @@ echo ""
 echo "=============================================================================="
 echo -e "${GREEN}Scenario 1 Complete!${NC}"
 echo "=============================================================================="
-

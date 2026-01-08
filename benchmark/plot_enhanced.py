@@ -49,7 +49,7 @@ def calculate_stats(values):
         return 0, 0, 0, 0
     return np.mean(values), np.std(values), np.min(values), np.max(values)
 
-def plot_bodies_enhanced(data_file, output_file, fixed_nodes, fixed_threads, fixed_theta):
+def plot_bodies_enhanced(data_file, output_file, fixed_nodes, fixed_threads, accuracy_label, accuracy_value):
     """Enhanced plot: Runtime vs. Number of Bodies with all improvements"""
     data = load_data_with_stats(data_file)
     if data is None:
@@ -73,7 +73,7 @@ def plot_bodies_enhanced(data_file, output_file, fixed_nodes, fixed_threads, fix
     ax1.set_xlabel('Number of Bodies', fontsize=14, fontweight='bold')
     ax1.set_ylabel('Total Time (s)', fontsize=14, fontweight='bold')
     ax1.set_title(f'Runtime vs. Number of Bodies\n(MPI Nodes: {fixed_nodes}, '
-                  f'OpenMP Threads: {fixed_threads}, θ: {fixed_theta})', 
+                  f'OpenMP Threads: {fixed_threads}, {accuracy_label}: {accuracy_value})', 
                   fontsize=14, fontweight='bold')
     ax1.grid(True, alpha=0.3, linestyle='--')
     ax1.legend(fontsize=11, loc='upper left', framealpha=0.9)
@@ -101,7 +101,7 @@ def plot_bodies_enhanced(data_file, output_file, fixed_nodes, fixed_threads, fix
     print(f"Generated enhanced plot: {output_file}")
     return True
 
-def plot_threads_enhanced(data_file, output_file, fixed_nodes, fixed_bodies, fixed_theta):
+def plot_threads_enhanced(data_file, output_file, fixed_nodes, fixed_bodies, accuracy_label, accuracy_value):
     """Phase 1 diagram: runtime vs. OpenMP threads (fixed nodes/bodies)."""
     data = load_data_with_stats(data_file)
     if data is None:
@@ -128,7 +128,7 @@ def plot_threads_enhanced(data_file, output_file, fixed_nodes, fixed_bodies, fix
     ax.set_ylabel('Total Time (s)', fontsize=13, fontweight='bold')
     ax.set_yscale('log', base=10)
     ax.set_title(
-        f'Runtime vs. Threads (Nodes={fixed_nodes}, Bodies={fixed_bodies}, θ={fixed_theta})',
+        f'Runtime vs. Threads (Nodes={fixed_nodes}, Bodies={fixed_bodies}, {accuracy_label}={accuracy_value})',
         fontsize=14,
         fontweight='bold',
     )
@@ -165,7 +165,7 @@ def plot_threads_enhanced(data_file, output_file, fixed_nodes, fixed_bodies, fix
     print(f"Generated enhanced plot: {output_file}")
     return True
 
-def plot_nodes_enhanced(data_file, output_file, fixed_threads, fixed_bodies, fixed_theta):
+def plot_nodes_enhanced(data_file, output_file, fixed_threads, fixed_bodies, accuracy_label, accuracy_value):
     """Phase 1 diagram: runtime vs. MPI nodes (fixed threads/bodies)."""
     data = load_data_with_stats(data_file)
     if data is None:
@@ -192,7 +192,7 @@ def plot_nodes_enhanced(data_file, output_file, fixed_threads, fixed_bodies, fix
     ax.set_ylabel('Total Time (s)', fontsize=13, fontweight='bold')
     ax.set_yscale('log', base=10)
     ax.set_title(
-        f'Runtime vs. Nodes (Threads/rank={fixed_threads}, Bodies={fixed_bodies}, θ={fixed_theta})',
+        f'Runtime vs. Nodes (Threads/rank={fixed_threads}, Bodies={fixed_bodies}, {accuracy_label}={accuracy_value})',
         fontsize=14,
         fontweight='bold',
     )
@@ -234,8 +234,8 @@ def plot_nodes_enhanced(data_file, output_file, fixed_threads, fixed_bodies, fix
     print(f"Generated enhanced plot: {output_file}")
     return True
 
-def plot_theta_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, fixed_threads):
-    """Phase 1 diagram: runtime & Σ‖p_bad − p_ref‖ vs θ (linear x-axis)."""
+def plot_theta_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, fixed_threads, accuracy_label):
+    """Phase 1 diagram: runtime & Σ‖p_bad − p_ref‖ vs accuracy (linear x-axis)."""
     data = load_data_with_stats(data_file)
     if data is None:
         return False
@@ -260,11 +260,11 @@ def plot_theta_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, fixed
         color='#1f77b4',
         label='Runtime',
     )
-    ax.set_xlabel('Theta (θ)', fontsize=13, fontweight='bold')
+    ax.set_xlabel(f'{accuracy_label}', fontsize=13, fontweight='bold')
     ax.set_ylabel('Runtime (s)', fontsize=13, fontweight='bold')
     ax.set_yscale('log')
     ax.set_title(
-        f'Runtime vs. θ (Bodies={fixed_bodies}, Nodes={fixed_nodes}, Threads={fixed_threads})',
+        f'Runtime vs. {accuracy_label} (Bodies={fixed_bodies}, Nodes={fixed_nodes}, Threads={fixed_threads})',
         fontsize=14,
         fontweight='bold',
     )
@@ -293,22 +293,38 @@ def plot_theta_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, fixed
     else:
         ax.legend(loc='upper right', fontsize=10)
 
+    is_theta = accuracy_label.lower().startswith("theta") or "θ" in accuracy_label
     if len(theta) > 1 and distance_diff is not None:
         baseline_error = distance_diff[0]
         worst_error = distance_diff[-1]
-        runtime_drop = runtime[0] / runtime[-1]
-        explanation = (
-            "Interpretation:\n"
-            f"- Runtime drops {runtime_drop:.1f}× as θ increases.\n"
-            f"- Distance error grows from {baseline_error:.2e} to {worst_error:.2e}, "
-            "so large θ trades accuracy for speed."
-        )
+        runtime_ratio = runtime[0] / runtime[-1]
+        if is_theta:
+            explanation = (
+                "Interpretation:\n"
+                f"- Runtime drops {runtime_ratio:.1f}× as θ increases.\n"
+                f"- Distance error grows from {baseline_error:.2e} to {worst_error:.2e}, "
+                "so large θ trades accuracy for speed."
+            )
+        else:
+            runtime_ratio = runtime[-1] / runtime[0] if runtime[0] else float("inf")
+            explanation = (
+                "Interpretation:\n"
+                f"- Runtime rises ~{runtime_ratio:.1f}× as order increases.\n"
+                f"- Distance error shrinks from {baseline_error:.2e} to {worst_error:.2e} with higher order."
+            )
     else:
-        explanation = (
-            "Interpretation:\n"
-            "- Smaller θ values cost more runtime because the tree is traversed in detail.\n"
-            "- Larger θ simplifies the tree and lowers cost."
-        )
+        if is_theta:
+            explanation = (
+                "Interpretation:\n"
+                "- Smaller θ values cost more runtime because the tree is traversed in detail.\n"
+                "- Larger θ simplifies the tree and lowers cost."
+            )
+        else:
+            explanation = (
+                "Interpretation:\n"
+                "- Higher expansion orders improve accuracy at higher runtime cost.\n"
+                "- Lower orders run faster but increase approximation error."
+            )
     ax.text(
         0.02,
         0.95,
@@ -341,6 +357,21 @@ def main():
     fixed_threads = 32
     fixed_theta = 1.05
     fixed_bodies = 300000
+    accuracy_label = "θ"
+    accuracy_value = fixed_theta
+
+    meta_path = os.path.join(benchmark_dir, "benchmark_meta.json")
+    if os.path.exists(meta_path):
+        try:
+            with open(meta_path, "r", encoding="utf-8") as handle:
+                meta = json.load(handle)
+            accuracy_label = meta.get("accuracy_label", accuracy_label)
+            accuracy_value = meta.get("accuracy_value", accuracy_value)
+            fixed_nodes = meta.get("fixed_nodes", fixed_nodes)
+            fixed_threads = meta.get("fixed_threads", fixed_threads)
+            fixed_bodies = meta.get("fixed_bodies", fixed_bodies)
+        except Exception as exc:
+            print(f"Warning: Failed to load {meta_path}: {exc}")
     
     # Try to read from existing data files to get actual values
     data_bodies = os.path.join(benchmark_dir, 'data_bodies.dat')
@@ -377,19 +408,19 @@ def main():
     success_count = 0
     
     if os.path.exists(data_bodies) and os.path.getsize(data_bodies) > 20:
-        if plot_bodies_enhanced(data_bodies, plot_bodies_file, fixed_nodes, fixed_threads, fixed_theta):
+        if plot_bodies_enhanced(data_bodies, plot_bodies_file, fixed_nodes, fixed_threads, accuracy_label, accuracy_value):
             success_count += 1
     
     if os.path.exists(data_threads) and os.path.getsize(data_threads) > 20:
-        if plot_threads_enhanced(data_threads, plot_threads_file, fixed_nodes, fixed_bodies, fixed_theta):
+        if plot_threads_enhanced(data_threads, plot_threads_file, fixed_nodes, fixed_bodies, accuracy_label, accuracy_value):
             success_count += 1
     
     if os.path.exists(data_nodes) and os.path.getsize(data_nodes) > 20:
-        if plot_nodes_enhanced(data_nodes, plot_nodes_file, fixed_threads, fixed_bodies, fixed_theta):
+        if plot_nodes_enhanced(data_nodes, plot_nodes_file, fixed_threads, fixed_bodies, accuracy_label, accuracy_value):
             success_count += 1
     
     if os.path.exists(data_theta) and os.path.getsize(data_theta) > 20:
-        if plot_theta_enhanced(data_theta, plot_theta_file, fixed_bodies, fixed_nodes, fixed_threads):
+        if plot_theta_enhanced(data_theta, plot_theta_file, fixed_bodies, fixed_nodes, fixed_threads, accuracy_label):
             success_count += 1
     
     print(f"\nSuccessfully generated {success_count} enhanced plots!")
@@ -398,4 +429,3 @@ def main():
 
 if __name__ == '__main__':
     main()
-
