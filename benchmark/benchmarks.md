@@ -1,6 +1,10 @@
 # Benchmarks
 
-Four plots (bodies, threads, nodes, accuracy). The sample numbers below come from the Barnes–Hut sweep stored in `benchmark/scenario2_300000__dt_1h_tend_1d_vs_1d_bh_theta_1.05/` (see `.dat` files and `.png` figures). Use `METHOD=fmm` to generate FMM runs and sweep expansion order instead.
+Four plots (bodies, threads, nodes, accuracy). The sample numbers below come from the Barnes–Hut sweep stored under `benchmark/` (see the `data_*.dat` files and generated `.png` figures).
+
+Note: older runs in this repository may use the legacy folder name `scenario2_300000__dt_1h_tend_1d_vs_1d_theta_1.05/` (without an explicit method tag). Current scripts create folders like:
+- `scenario2_300000_dt_1h_tend_1d_vs_1d_bh_theta_1.05/`
+- `scenario2_300000_dt_1h_tend_1d_vs_1d_fmm_p_4/`
 
 ---
 
@@ -11,7 +15,7 @@ Four plots (bodies, threads, nodes, accuracy). The sample numbers below come fro
 METHOD=bh sbatch benchmark.sh data/scenario2_300000.csv 1h 1d 1d 1.05
 ```
 
-The script emits `data_*.dat` plus plots under `benchmark/<scenario>__dt_<dt>_tend_<t_end>_vs_<vs>_<method>_<accuracy_tag>/`.
+The script emits `data_*.dat` plus plots under `benchmark/<scenario>_dt_<dt>_tend_<t_end>_vs_<vs>_<method>_<accuracy_tag>/`.
 
 ---
 

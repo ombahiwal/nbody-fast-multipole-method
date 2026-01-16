@@ -23,7 +23,7 @@ set -x
 #   - Accuracy parameter (theta for BH, order for FMM)
 #
 # Usage:
-#   sbatch benchmark/benchmark.sh [input_file] [dt] [t_end] [vs] [theta] [method] [fmm_order] [fmm_leaf] [fmm_depth]
+#   sbatch benchmark.sh [input_file] [dt] [t_end] [vs] [theta] [method] [fmm_order] [fmm_leaf] [fmm_depth]
 #   or set METHOD/FMM_ORDER/FMM_LEAF/FMM_DEPTH environment variables
 #
 # Defaults:

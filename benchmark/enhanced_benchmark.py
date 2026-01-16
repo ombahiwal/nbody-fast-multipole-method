@@ -41,7 +41,7 @@ class BenchmarkRunner:
         cmd = [
             'mpirun', '-np', str(nodes),
             self.simulate_binary,
-            '--file', kwargs.get('file', 'data/scenario2.csv'),
+            '--file', kwargs.get('file', 'data/scenario2_300000.csv'),
             '--dt', kwargs.get('dt', '1h'),
             '--t_end', kwargs.get('t_end', '1d'),
             '--vs', kwargs.get('vs', '1d'),
