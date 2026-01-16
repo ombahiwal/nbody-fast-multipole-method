@@ -32,6 +32,24 @@ Acceleration directAcceleration(const std::vector<double>& masses,
     }
     return acc;
 }
+
+double directPotential(const std::vector<double>& masses,
+                       const std::vector<Position>& positions,
+                       const Position& target,
+                       double softening) {
+    double phi = 0.0;
+    for (size_t j = 0; j < masses.size(); ++j) {
+        double dx = positions[j].x - target.x;
+        double dy = positions[j].y - target.y;
+        double dz = positions[j].z - target.z;
+        double dist2 = dx * dx + dy * dy + dz * dz + softening * softening;
+        if (dist2 <= 0.0) {
+            continue;
+        }
+        phi += masses[j] / std::sqrt(dist2);
+    }
+    return phi;
+}
 }  // namespace
 
 TEST(FMMTest, SmallSystemMatchesDirect) {
@@ -68,6 +86,40 @@ TEST(FMMTest, SmallSystemMatchesDirect) {
         double ref_norm = std::sqrt(ref.ax * ref.ax + ref.ay * ref.ay + ref.az * ref.az);
         EXPECT_LE(err, tol * (1.0 + ref_norm));
     }
+
+    destroyFmmTree(tree);
+}
+
+TEST(FMMTest, ExternalTargetInEmptyLeafMatchesDirect) {
+    std::vector<double> masses = {1.0, 2.0, 0.5, 1.5};
+    std::vector<Position> positions = {
+        {0.0, 0.0, 0.0},
+        {1.0, 0.0, 0.0},
+        {0.0, 1.0, 0.0},
+        {0.0, 0.0, 1.0},
+    };
+
+    std::vector<Position> targets = {
+        {0.75, 0.75, 0.75},
+    };
+
+    FmmTree* tree = nullptr;
+    FmmParameters params;
+    params.order = 4;
+    params.max_leaf_bodies = 1;
+    params.max_depth = -1;
+    params.softening = 1e-3;
+
+    std::vector<Acceleration> local_accelerations(targets.size());
+    computeAccelerationsFMM(masses, positions, masses, targets,
+                            local_accelerations, 1.0, tree, params);
+
+    std::vector<double> potentials;
+    computePotentialsFMM(targets, potentials, tree);
+
+    const double tol = 1e-8;
+    double expected = directPotential(masses, positions, targets[0], params.softening);
+    EXPECT_NEAR(potentials[0], expected, tol);
 
     destroyFmmTree(tree);
 }

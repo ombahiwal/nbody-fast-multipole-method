@@ -760,6 +760,41 @@ private:
         for (size_t i = 0; i < n; ++i) {
             int leaf_idx = locateLeaf(targets[i]);
             if (leaf_idx < 0) {
+                double phi = 0.0;
+                double gx = 0.0;
+                double gy = 0.0;
+                double gz = 0.0;
+                const auto& target = targets[i];
+                for (size_t j = 0; j < masses.size(); ++j) {
+                    const auto& src_pos = positions[j];
+                    double rx = src_pos.x - target.x;
+                    double ry = src_pos.y - target.y;
+                    double rz = src_pos.z - target.z;
+                    double dist2 = rx * rx + ry * ry + rz * rz;
+                    if (dist2 < fmm_detail::kTiny) {
+                        continue;
+                    }
+                    dist2 += soft * soft;
+                    double inv = 1.0 / std::sqrt(dist2);
+                    double mass = masses[j];
+                    if (need_pot) {
+                        phi += mass * inv;
+                    }
+                    if (need_acc) {
+                        double inv3 = inv * inv * inv;
+                        gx += -mass * rx * inv3;
+                        gy += -mass * ry * inv3;
+                        gz += -mass * rz * inv3;
+                    }
+                }
+                if (need_acc) {
+                    (*acc)[i].ax = -G * gx;
+                    (*acc)[i].ay = -G * gy;
+                    (*acc)[i].az = -G * gz;
+                }
+                if (need_pot) {
+                    (*pot)[i] = phi;
+                }
                 continue;
             }
             const auto& leaf = nodes_[leaf_idx];
