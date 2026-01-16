@@ -176,6 +176,21 @@ tests/ & third_party            # 13 GoogleTest suites
 8. **Final state & metrics** – output CSVs include names plus state vectors, and the run reports runtime, relative energy drift, and the Σ position metric required.
 9. **Automation** – `benchmark.sh` regenerates all four slide 14 plots (bodies, nodes, threads, θ) with the corrected Σ‖p_bad − p_ref‖ distance metric.
 
+### FMM implementation (classical GR)
+
+The FMM in this project follows the classical Greengard–Rokhlin structure with Cartesian expansions:
+
+1. **Uniform octree build** – A cubic root box encloses all bodies; a fixed leaf level is chosen from `N/max_leaf` (or `--fmm-depth`). Nodes are created only where particles exist.
+2. **Upward pass (M2M)** – Leaf multipoles are accumulated from particle offsets, then shifted and summed to parents using binomial translation.
+3. **Interaction list (M2L)** – For each target box, the parent 3×3×3 neighborhood is scanned and the children of those parents outside the near zone (|dx|,|dy|,|dz| ≤ 1) form the classic GR interaction list.
+4. **Downward pass (L2L)** – Parent local expansions are translated to children.
+5. **Evaluation** – Far-field is evaluated from local expansions; near-field is computed directly from the 27 neighbor leaf boxes.
+
+Notes:
+- Cartesian Taylor coefficients are used for multipole/local expansions; kernel series are precomputed per level for the M2L offsets.
+- Softening (ε = 1e‑11 AU) is applied in both FMM and direct kernels for consistency.
+- The implementation is uniform-tree (not adaptive) for clarity and adherence to the classic GR algorithm; this is correct but can be less efficient on highly non-uniform datasets.
+
 ### Expected numerical differences
 
 - **Visualization timestamps** – Because we snapshot immediately after the 1 h leapfrog update, cadence boundaries appear as `n·vs + 1h` (e.g., Scenario 1 ends at 4382.04 days). This matches the “dump when `t ≥ n·vs`” rule.
