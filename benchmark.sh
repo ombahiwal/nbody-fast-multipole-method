@@ -118,6 +118,8 @@ else
 fi
 benchmark_dir="$PROJECT_ROOT/benchmark/${sanitized_file}_dt_${dt}_tend_${t_end}_vs_${vs}_${method}_${accuracy_tag}"
 mkdir -p "$benchmark_dir/vs_outputs"
+log_dir="$benchmark_dir/logs"
+mkdir -p "$log_dir"
 
 # Data and Plot Files (absolute paths)
 data_bodies_file="$benchmark_dir/data_bodies.dat"
@@ -191,6 +193,11 @@ run_simulation() {
     local nodes=$2
     local threads=$3
     local current_param=$4
+    local param_tag
+    param_tag=$(echo "$current_param" | tr -c 'A-Za-z0-9._-' '_')
+    local run_tag="b${bodies}_n${nodes}_t${threads}_${accuracy_label}${param_tag}"
+    local log_base="$log_dir/run_${run_tag}_$(date +%Y%m%d_%H%M%S)"
+    local log_file="${log_base}.log"
 
     # Set the number of OpenMP threads
     export OMP_NUM_THREADS=$threads
@@ -207,37 +214,47 @@ run_simulation() {
     if [ "$IS_CLUSTER" = true ]; then
         # Change to build directory for execution
         cd "$BUILD_DIR"
-        simulation_output=$(srun --export=ALL --exclusive \
+        # Use per-task log files for SLURM; rank 0 log is parsed for metrics.
+        srun --export=ALL --exclusive \
             --nodes "$nodes" \
             --ntasks "$nodes" \
             --ntasks-per-node 1 \
             --cpus-per-task "$threads" \
+            --output "${log_base}_%t.log" \
+            --error "${log_base}_%t.log" \
             "$simulate_binary" \
             --file "$file" --dt "$dt" --t_end "$t_end" --vs "$vs" \
-            --vs_dir "$benchmark_dir/vs_outputs" $algo_args --bodies "$bodies" --log 2>&1) || exit_code=$?
+            --vs_dir "$benchmark_dir/vs_outputs" $algo_args --bodies "$bodies" --log || exit_code=$?
         cd "$PROJECT_ROOT"
+        if [ -f "${log_base}_0.log" ]; then
+            log_file="${log_base}_0.log"
+        else
+            # Fallback: pick the first task log if rank 0 log is missing.
+            log_file=$(ls -1 "${log_base}_"*.log 2>/dev/null | head -1)
+        fi
     else
         # Local MPI: scale ranks with the requested node count
         cd "$BUILD_DIR"
-        simulation_output=$(mpirun -np "$nodes" "$simulate_binary" \
+        mpirun -np "$nodes" "$simulate_binary" \
             --file "$file" --dt "$dt" --t_end "$t_end" --vs "$vs" \
-            --vs_dir "$benchmark_dir/vs_outputs" $algo_args --bodies "$bodies" 2>&1) || exit_code=$?
+            --vs_dir "$benchmark_dir/vs_outputs" $algo_args --bodies "$bodies" >"$log_file" 2>&1 || exit_code=$?
         cd "$PROJECT_ROOT"
     fi
 
     # Check if simulation failed
     if [ $exit_code -ne 0 ]; then
         echo "Warning: Simulation failed with exit code $exit_code for ${accuracy_label}=$current_param" >&2
+        echo "Log file: $log_file" >&2
         echo "Last 20 lines of output:" >&2
-        echo "$simulation_output" | tail -20 >&2
+        tail -20 "$log_file" >&2
     fi
 
     # Extract SIMULATION_TIME, TOTAL_TIME, and energy metrics
-    simulation_time=$(echo "$simulation_output" | grep "SIMULATION_TIME" | awk '{print $2}')
-    total_time=$(echo "$simulation_output" | grep "TOTAL_TIME" | awk '{print $2}')
-    initial_energy=$(echo "$simulation_output" | grep "INITIAL_ENERGY" | awk '{print $2}')
-    final_energy=$(echo "$simulation_output" | grep "FINAL_ENERGY" | awk '{print $2}')
-    energy_drift=$(echo "$simulation_output" | grep "ENERGY_DRIFT" | awk '{print $2}')
+    simulation_time=$(grep "SIMULATION_TIME" "$log_file" 2>/dev/null | awk '{print $2}' | tail -1 || true)
+    total_time=$(grep "TOTAL_TIME" "$log_file" 2>/dev/null | awk '{print $2}' | tail -1 || true)
+    initial_energy=$(grep "INITIAL_ENERGY" "$log_file" 2>/dev/null | awk '{print $2}' | tail -1 || true)
+    final_energy=$(grep "FINAL_ENERGY" "$log_file" 2>/dev/null | awk '{print $2}' | tail -1 || true)
+    energy_drift=$(grep "ENERGY_DRIFT" "$log_file" 2>/dev/null | awk '{print $2}' | tail -1 || true)
 
     # Handle cases where metrics aren't found
     simulation_time=${simulation_time:-na}
@@ -253,8 +270,9 @@ run_simulation() {
         echo "TOTAL_TIME found: $total_time" >&2
         echo "ENERGY_DRIFT found: $energy_drift" >&2
         if [ "$energy_drift" = "na" ]; then
+            echo "Log file: $log_file" >&2
             echo "Last 10 lines of simulation output:" >&2
-            echo "$simulation_output" | tail -10 >&2
+            tail -10 "$log_file" >&2
         fi
     fi
 
