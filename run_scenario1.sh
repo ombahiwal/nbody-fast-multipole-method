@@ -120,45 +120,33 @@ echo "==========================================================================
 echo "Starting Simulation"
 echo "=============================================================================="
 echo "Command:"
-if [ -n "$SLURM_JOB_ID" ]; then
-    echo "  srun ./simulate \\"
-else
-    echo "  srun --exclusive -N 4 ./simulate \\"
-fi
-echo "    --file ../$INPUT_FILE \\"
-echo "    --dt 1h \\"
-echo "    --t_end 12y \\"
-echo "    --vs 2d \\"
-echo "    --vs_dir sim_s1 \\"
-echo "    --method fmm --fmm-p 4 --fmm-leaf 100"
+cat <<EOF
+    srun --export=ALL --exclusive --nodes 4 --ntasks 4 --ntasks-per-node 1 --cpus-per-task 12 ./simulate \
+        --file ../$INPUT_FILE \
+        --dt 1h \
+        --t_end 12y \
+        --vs 2d \
+        --vs_dir sim_s1 \
+        --method fmm --fmm-p 4 --fmm-leaf 100
+EOF
 echo ""
 
 # Run simulation with timing
-# When running via sbatch, srun will use the allocated nodes from #SBATCH directives
-# When running directly, use explicit -N 4 flag
-if [ -n "$SLURM_JOB_ID" ]; then
-    # Running under SLURM - use allocated nodes
-    START_TIME=$(date +%s)
-    srun ./simulate \
-        --file "../$INPUT_FILE" \
-        --dt 1h \
-        --t_end 12y \
-        --vs 2d \
-        --vs_dir sim_s1 \
-        --method fmm --fmm-p 4 --fmm-leaf 100
-    EXIT_CODE=$?
-else
-    # Direct execution - explicitly request 4 nodes
-    START_TIME=$(date +%s)
-    srun --exclusive -N 4 ./simulate \
-        --file "../$INPUT_FILE" \
-        --dt 1h \
-        --t_end 12y \
-        --vs 2d \
-        --vs_dir sim_s1 \
-        --method fmm --fmm-p 4 --fmm-leaf 100
-    EXIT_CODE=$?
-fi
+# Always launch 1 MPI rank per node (4 total) + 12 OpenMP threads per rank.
+START_TIME=$(date +%s)
+srun --export=ALL --exclusive \
+    --nodes 4 \
+    --ntasks 4 \
+    --ntasks-per-node 1 \
+    --cpus-per-task 12 \
+    ./simulate \
+    --file "../$INPUT_FILE" \
+    --dt 1h \
+    --t_end 12y \
+    --vs 2d \
+    --vs_dir sim_s1 \
+    --method fmm --fmm-p 4 --fmm-leaf 100
+EXIT_CODE=$?
 END_TIME=$(date +%s)
 ELAPSED=$((END_TIME - START_TIME))
 

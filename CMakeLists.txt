@@ -86,6 +86,10 @@ endif()
 add_executable(orbital_converter src/orbital_converter.cpp)
 target_link_libraries(orbital_converter PRIVATE ${LIBRARY_NAME})
 
+# Validation utility: compare direct O(N^2) vs FMM on small random systems
+add_executable(validate_fmm tools/validate_fmm.cpp)
+target_link_libraries(validate_fmm PRIVATE ${LIBRARY_NAME})
+
 # Add tests
 option(WITH_TESTS "Build the tests." ON)
 if(WITH_TESTS)

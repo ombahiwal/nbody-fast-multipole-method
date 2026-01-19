@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 #include <vector>
 #include <cmath>
+#include <random>
 #include "fmm.h"
 
 namespace {
@@ -120,6 +121,53 @@ TEST(FMMTest, ExternalTargetInEmptyLeafMatchesDirect) {
     const double tol = 1e-8;
     double expected = directPotential(masses, positions, targets[0], params.softening);
     EXPECT_NEAR(potentials[0], expected, tol);
+
+    destroyFmmTree(tree);
+}
+
+TEST(FMMTest, DeeperTreeFarFieldIsReasonable) {
+    const int n = 128;
+    const double G = 1.0;
+
+    std::mt19937 rng(123);
+    std::uniform_real_distribution<double> dist(-1.0, 1.0);
+    std::uniform_real_distribution<double> mass_dist(0.5, 2.0);
+
+    std::vector<double> masses(static_cast<size_t>(n));
+    std::vector<Position> positions(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) {
+        masses[static_cast<size_t>(i)] = mass_dist(rng);
+        positions[static_cast<size_t>(i)] = Position{dist(rng), dist(rng), dist(rng)};
+    }
+
+    FmmParameters params;
+    params.order = 4;
+    params.max_leaf_bodies = 4;  // forces a deeper tree for n=128
+    params.max_depth = -1;
+    params.softening = 1e-3;
+
+    std::vector<Acceleration> a_fmm(positions.size());
+    FmmTree* tree = nullptr;
+    computeAccelerationsFMM(masses, positions, masses, positions, a_fmm, G, tree, params);
+
+    double rel_sum = 0.0;
+    double rel_max = 0.0;
+    for (int i = 0; i < n; ++i) {
+        Acceleration ref = directAcceleration(masses, positions, i, G, params.softening);
+        const auto& got = a_fmm[static_cast<size_t>(i)];
+        double dx = got.ax - ref.ax;
+        double dy = got.ay - ref.ay;
+        double dz = got.az - ref.az;
+        double abs_err = std::sqrt(dx * dx + dy * dy + dz * dz);
+        double ref_norm = std::sqrt(ref.ax * ref.ax + ref.ay * ref.ay + ref.az * ref.az);
+        double rel_err = abs_err / (ref_norm + 1e-18);
+        rel_sum += rel_err;
+        rel_max = std::max(rel_max, rel_err);
+    }
+    double mean_rel = rel_sum / static_cast<double>(n);
+
+    EXPECT_LT(mean_rel, 0.3);
+    EXPECT_LT(rel_max, 2.0);
 
     destroyFmmTree(tree);
 }

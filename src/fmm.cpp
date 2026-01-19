@@ -149,6 +149,7 @@ struct Kernel {
                 }
                 int gamma_idx = index2(gx, gy, gz);
                 double coeff = (alpha.order % 2 == 0) ? 1.0 : -1.0;
+                coeff *= (beta.order % 2 == 0) ? 1.0 : -1.0;
                 coeff *= binom[gx][alpha.x] * binom[gy][alpha.y] * binom[gz][alpha.z];
                 terms.push_back({alpha_idx, gamma_idx, coeff});
             }

@@ -73,10 +73,18 @@ fmm_order=${7:-${FMM_ORDER:-"4"}}
 fmm_leaf=${8:-${FMM_LEAF:-"100"}}
 fmm_depth=${9:-${FMM_DEPTH:-"-1"}}
 
+# Optional FMM-only sweeps (disabled by default)
+sweep_fmm_leaf=${SWEEP_FMM_LEAF:-0}
+sweep_fmm_depth=${SWEEP_FMM_DEPTH:-0}
+fmm_leaf_values=(${FMM_LEAF_VALUES:-"25 50 100 200"})
+fmm_depth_values=(${FMM_DEPTH_VALUES:-"-1 3 4 5"})
+
 method=$(echo "$method" | tr '[:upper:]' '[:lower:]')
 if [ "$method" = "bh" ]; then
     accuracy_label="theta"
     fixed_accuracy="$theta"
+    sweep_fmm_leaf=0
+    sweep_fmm_depth=0
 else
     accuracy_label="order"
     fixed_accuracy="$fmm_order"
@@ -135,6 +143,15 @@ data_theta_file="$benchmark_dir/data_theta.dat"
 plot_theta_file="$benchmark_dir/plot_theta.png"
 reference_state_file="$benchmark_dir/${scenario_base}_${accuracy_label}_reference.csv"
 
+# Optional FMM sweep outputs
+data_leaf_file="$benchmark_dir/data_fmm_leaf.dat"
+plot_leaf_file="$benchmark_dir/plot_fmm_leaf.png"
+reference_leaf_state_file="$benchmark_dir/${scenario_base}_leaf_reference.csv"
+
+data_depth_file="$benchmark_dir/data_fmm_depth.dat"
+plot_depth_file="$benchmark_dir/plot_fmm_depth.png"
+reference_depth_state_file="$benchmark_dir/${scenario_base}_depth_reference.csv"
+
 # Initialize data files with headers
 echo "bodies nodes threads total_time" > "$data_bodies_file"
 echo "nodes threads total_time speedup efficiency" > "$data_threads_file"
@@ -143,6 +160,14 @@ if [ "$method" = "bh" ]; then
     echo "theta runtime distance_error energy_drift relative_energy_error" > "$data_theta_file"
 else
     echo "order runtime distance_error energy_drift relative_energy_error" > "$data_theta_file"
+fi
+
+if [ "$method" = "fmm" ] && [ "$sweep_fmm_leaf" != "0" ]; then
+    echo "leaf runtime distance_error energy_drift relative_energy_error" > "$data_leaf_file"
+fi
+
+if [ "$method" = "fmm" ] && [ "$sweep_fmm_depth" != "0" ]; then
+    echo "depth runtime distance_error energy_drift relative_energy_error" > "$data_depth_file"
 fi
 
 # Parameter Ranges
@@ -607,6 +632,182 @@ done
 echo "Phase 4 completed."
 
 # =======================
+# Optional Phase 5: Runtime and Error vs. FMM Leaf Size
+# =======================
+if [ "$method" = "fmm" ] && [ "$sweep_fmm_leaf" != "0" ]; then
+    echo "Starting Phase 5: Runtime and Energy Drift vs. FMM leaf size (fixed p=$fmm_order, depth=$fmm_depth)"
+
+    original_fmm_leaf="$fmm_leaf"
+    sorted_leaf_values=($(printf "%s\n" "${fmm_leaf_values[@]}" | sort -n))
+
+    # Reference: smallest leaf (usually most accurate, but can be slower)
+    leaf_reference_found=false
+    for attempt_leaf in "${sorted_leaf_values[@]}"; do
+        echo "Attempting leaf reference run with leaf=$attempt_leaf"
+        fmm_leaf="$attempt_leaf"
+        metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order")
+        simulation_time_ref=$(echo "$metrics_ref" | awk '{print $1}')
+        total_time_ref=$(echo "$metrics_ref" | awk '{print $2}')
+        energy_drift_ref=$(echo "$metrics_ref" | awk '{print $5}')
+        if [ "$simulation_time_ref" != "na" ] && [ "$total_time_ref" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
+            leaf_reference_param="$attempt_leaf"
+            leaf_reference_found=true
+            break
+        fi
+        echo "Warning: leaf reference run failed for leaf=$attempt_leaf, trying next value..." >&2
+    done
+
+    if [ "$leaf_reference_found" = false ]; then
+        echo "Error: Could not find a valid reference run for leaf sweep." >&2
+        exit 1
+    fi
+
+    if [ ! -f "$scenario_save_path" ]; then
+        echo "Error: Expected final state file not found after leaf reference run: $scenario_save_path" >&2
+        exit 1
+    fi
+    cp "$scenario_save_path" "$reference_leaf_state_file"
+    echo "$leaf_reference_param $total_time_ref 0.0 $energy_drift_ref 1.0" >> "$data_leaf_file"
+
+    for current_leaf in "${sorted_leaf_values[@]}"; do
+        if [ "$current_leaf" = "$leaf_reference_param" ]; then
+            continue
+        fi
+        echo "Running leaf sweep with leaf=$current_leaf"
+        fmm_leaf="$current_leaf"
+
+        metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order")
+        total_time=$(echo "$metrics" | awk '{print $2}')
+        energy_drift=$(echo "$metrics" | awk '{print $5}')
+
+        relative_error="na"
+        if [ "$energy_drift" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
+            if ! relative_error=$(python3 - "$energy_drift" "$energy_drift_ref" <<'PY' 2>/dev/null
+import sys
+try:
+    current = float(sys.argv[1])
+    reference = float(sys.argv[2])
+    if reference == 0.0:
+        raise ZeroDivisionError
+    print(f"{current / reference:.6f}")
+except Exception:
+    raise SystemExit(1)
+PY
+            ); then
+                relative_error="na"
+            fi
+        fi
+
+        if [ ! -f "$scenario_save_path" ]; then
+            echo "Error: Expected final state file not found after leaf=$current_leaf run: $scenario_save_path" >&2
+            exit 1
+        fi
+        distance_error=$(compute_distance_error "$reference_leaf_state_file" "$scenario_save_path")
+        echo "$current_leaf $total_time $distance_error $energy_drift $relative_error" >> "$data_leaf_file"
+    done
+
+    fmm_leaf="$original_fmm_leaf"
+    echo "Phase 5 completed."
+fi
+
+# =======================
+# Optional Phase 6: Runtime and Error vs. FMM Fixed Depth
+# =======================
+if [ "$method" = "fmm" ] && [ "$sweep_fmm_depth" != "0" ]; then
+    echo "Starting Phase 6: Runtime and Energy Drift vs. FMM fixed depth (fixed p=$fmm_order, leaf=$fmm_leaf)"
+
+    original_fmm_depth="$fmm_depth"
+    sorted_depth_values=($(printf "%s\n" "${fmm_depth_values[@]}" | sort -n))
+
+    # Reference: deepest fixed depth (largest value), skipping -1 if present.
+    depth_reference_found=false
+    for ((i=${#sorted_depth_values[@]}-1; i>=0; i--)); do
+        attempt_depth="${sorted_depth_values[$i]}"
+        if [ "$attempt_depth" = "-1" ]; then
+            continue
+        fi
+        echo "Attempting depth reference run with depth=$attempt_depth"
+        fmm_depth="$attempt_depth"
+        metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order")
+        simulation_time_ref=$(echo "$metrics_ref" | awk '{print $1}')
+        total_time_ref=$(echo "$metrics_ref" | awk '{print $2}')
+        energy_drift_ref=$(echo "$metrics_ref" | awk '{print $5}')
+        if [ "$simulation_time_ref" != "na" ] && [ "$total_time_ref" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
+            depth_reference_param="$attempt_depth"
+            depth_reference_found=true
+            break
+        fi
+        echo "Warning: depth reference run failed for depth=$attempt_depth, trying next value..." >&2
+    done
+
+    # Fallback: allow -1 auto depth as reference if no fixed-depth reference worked.
+    if [ "$depth_reference_found" = false ] && printf "%s\n" "${sorted_depth_values[@]}" | grep -qx "-1"; then
+        echo "Falling back to depth=-1 (auto) as reference"
+        fmm_depth="-1"
+        metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order")
+        simulation_time_ref=$(echo "$metrics_ref" | awk '{print $1}')
+        total_time_ref=$(echo "$metrics_ref" | awk '{print $2}')
+        energy_drift_ref=$(echo "$metrics_ref" | awk '{print $5}')
+        if [ "$simulation_time_ref" != "na" ] && [ "$total_time_ref" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
+            depth_reference_param="-1"
+            depth_reference_found=true
+        fi
+    fi
+
+    if [ "$depth_reference_found" = false ]; then
+        echo "Error: Could not find a valid reference run for depth sweep." >&2
+        exit 1
+    fi
+
+    if [ ! -f "$scenario_save_path" ]; then
+        echo "Error: Expected final state file not found after depth reference run: $scenario_save_path" >&2
+        exit 1
+    fi
+    cp "$scenario_save_path" "$reference_depth_state_file"
+    echo "$depth_reference_param $total_time_ref 0.0 $energy_drift_ref 1.0" >> "$data_depth_file"
+
+    for current_depth in "${sorted_depth_values[@]}"; do
+        if [ "$current_depth" = "$depth_reference_param" ]; then
+            continue
+        fi
+        echo "Running depth sweep with depth=$current_depth"
+        fmm_depth="$current_depth"
+
+        metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order")
+        total_time=$(echo "$metrics" | awk '{print $2}')
+        energy_drift=$(echo "$metrics" | awk '{print $5}')
+
+        relative_error="na"
+        if [ "$energy_drift" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
+            if ! relative_error=$(python3 - "$energy_drift" "$energy_drift_ref" <<'PY' 2>/dev/null
+import sys
+try:
+    current = float(sys.argv[1])
+    reference = float(sys.argv[2])
+    if reference == 0.0:
+        raise ZeroDivisionError
+    print(f"{current / reference:.6f}")
+except Exception:
+    raise SystemExit(1)
+PY
+            ); then
+                relative_error="na"
+            fi
+        fi
+
+        if [ ! -f "$scenario_save_path" ]; then
+            echo "Error: Expected final state file not found after depth=$current_depth run: $scenario_save_path" >&2
+            exit 1
+        fi
+        distance_error=$(compute_distance_error "$reference_depth_state_file" "$scenario_save_path")
+        echo "$current_depth $total_time $distance_error $energy_drift $relative_error" >> "$data_depth_file"
+    done
+
+    fmm_depth="$original_fmm_depth"
+    echo "Phase 6 completed."
+fi
+
+# =======================
 # Generate Plots using GNUplot
 # =======================
 
@@ -739,6 +940,54 @@ EOF
     fi
 else
     echo "Warning: Insufficient data for accuracy plot"
+fi
+
+# 5. Runtime and Energy Drift vs. FMM Leaf
+if [ "$method" = "fmm" ] && [ "$sweep_fmm_leaf" != "0" ] && [ -f "$data_leaf_file" ] && [ $(wc -l < "$data_leaf_file") -gt 1 ]; then
+    if [ ! -f "$plot_leaf_file" ]; then
+        gnuplot <<EOF
+set terminal pngcairo size 1200,800 enhanced font "Arial,12"
+set output "$plot_leaf_file"
+set title "Runtime and Error vs. FMM Leaf Size\n(Bodies: $fixed_bodies, Nodes: $fixed_nodes, Threads: $fixed_threads, p: $fmm_order)"
+set xlabel "leaf"
+set ylabel "Runtime (s)"
+set y2label "Distance / Energy / Relative Error"
+set grid
+set key outside
+set ytics nomirror
+set y2tics
+
+plot "$data_leaf_file" using 1:2 with linespoints title "Runtime" lc rgb "blue" pt 7 ps 1.5, \
+     "$data_leaf_file" using 1:3 axes x1y2 with linespoints title "Distance Error" lc rgb "purple" pt 7 ps 1.5, \
+     "$data_leaf_file" using 1:4 axes x1y2 with linespoints title "Energy Drift" lc rgb "red" pt 7 ps 1.5, \
+     "$data_leaf_file" using 1:5 axes x1y2 with linespoints title "Relative Energy Error" lc rgb "green" pt 7 ps 1.5
+EOF
+        echo "Plot generated: $plot_leaf_file"
+    fi
+fi
+
+# 6. Runtime and Energy Drift vs. FMM Depth
+if [ "$method" = "fmm" ] && [ "$sweep_fmm_depth" != "0" ] && [ -f "$data_depth_file" ] && [ $(wc -l < "$data_depth_file") -gt 1 ]; then
+    if [ ! -f "$plot_depth_file" ]; then
+        gnuplot <<EOF
+set terminal pngcairo size 1200,800 enhanced font "Arial,12"
+set output "$plot_depth_file"
+set title "Runtime and Error vs. FMM Fixed Depth\n(Bodies: $fixed_bodies, Nodes: $fixed_nodes, Threads: $fixed_threads, p: $fmm_order, leaf: $fmm_leaf)"
+set xlabel "depth"
+set ylabel "Runtime (s)"
+set y2label "Distance / Energy / Relative Error"
+set grid
+set key outside
+set ytics nomirror
+set y2tics
+
+plot "$data_depth_file" using 1:2 with linespoints title "Runtime" lc rgb "blue" pt 7 ps 1.5, \
+     "$data_depth_file" using 1:3 axes x1y2 with linespoints title "Distance Error" lc rgb "purple" pt 7 ps 1.5, \
+     "$data_depth_file" using 1:4 axes x1y2 with linespoints title "Energy Drift" lc rgb "red" pt 7 ps 1.5, \
+     "$data_depth_file" using 1:5 axes x1y2 with linespoints title "Relative Energy Error" lc rgb "green" pt 7 ps 1.5
+EOF
+        echo "Plot generated: $plot_depth_file"
+    fi
 fi
 
 echo ""
