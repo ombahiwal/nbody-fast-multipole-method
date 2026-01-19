@@ -341,6 +341,122 @@ def plot_theta_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, fixed
     print(f"Generated enhanced plot: {output_file}")
     return True
 
+def plot_fmm_grid_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, fixed_threads):
+    """Academic-style combined FMM tuning plot from a (p, leaf) grid sweep.
+
+    Expects columns:
+      order leaf runtime distance_error energy_drift relative_energy_error
+    """
+    try:
+        data = np.loadtxt(data_file, skiprows=1)
+        if len(data.shape) == 1:
+            data = data.reshape(1, -1)
+        if data.shape[1] < 4:
+            print(f"Skipping grid plot: {data_file} has unexpected shape {data.shape}")
+            return False
+
+        p_vals = data[:, 0].astype(int)
+        leaf_vals = data[:, 1].astype(int)
+        runtime = data[:, 2].astype(float)
+        dist_err = data[:, 3].astype(float)
+
+        unique_p = np.unique(p_vals)
+        unique_leaf = np.unique(leaf_vals)
+        unique_p.sort()
+        unique_leaf.sort()
+
+        rt_grid = np.full((len(unique_p), len(unique_leaf)), np.nan)
+        de_grid = np.full((len(unique_p), len(unique_leaf)), np.nan)
+
+        p_index = {p: i for i, p in enumerate(unique_p)}
+        leaf_index = {l: j for j, l in enumerate(unique_leaf)}
+
+        for i in range(data.shape[0]):
+            pi = p_index[int(p_vals[i])]
+            lj = leaf_index[int(leaf_vals[i])]
+            rt_grid[pi, lj] = runtime[i]
+            de_grid[pi, lj] = dist_err[i]
+
+        # Pareto front: minimize (runtime, dist_err)
+        points = np.column_stack([runtime, dist_err])
+        pareto = np.ones(len(points), dtype=bool)
+        for i in range(len(points)):
+            if not pareto[i]:
+                continue
+            dominated = np.all(points <= points[i], axis=1) & np.any(points < points[i], axis=1)
+            # If any point dominates i, i is not Pareto.
+            if np.any(dominated):
+                pareto[i] = False
+        pareto_idx = np.where(pareto)[0]
+
+        fig = plt.figure(figsize=(15, 5))
+        gs = fig.add_gridspec(1, 3, wspace=0.28)
+
+        ax1 = fig.add_subplot(gs[0, 0])
+        ax2 = fig.add_subplot(gs[0, 1])
+        ax3 = fig.add_subplot(gs[0, 2])
+
+        # Heatmaps: leaf on x, p on y
+        im1 = ax1.imshow(
+            np.log10(rt_grid),
+            origin='lower',
+            aspect='auto',
+            interpolation='nearest',
+        )
+        ax1.set_title('log10(Runtime) heatmap')
+        ax1.set_xlabel('leaf')
+        ax1.set_ylabel('p (order)')
+        ax1.set_xticks(np.arange(len(unique_leaf)))
+        ax1.set_xticklabels([str(x) for x in unique_leaf], rotation=45, ha='right')
+        ax1.set_yticks(np.arange(len(unique_p)))
+        ax1.set_yticklabels([str(x) for x in unique_p])
+        cbar1 = fig.colorbar(im1, ax=ax1, fraction=0.046, pad=0.04)
+        cbar1.set_label('log10(seconds)')
+
+        # Distance error heatmap (log scale)
+        # Avoid log10(0) by clipping.
+        clipped = np.clip(de_grid, 1e-30, None)
+        im2 = ax2.imshow(
+            np.log10(clipped),
+            origin='lower',
+            aspect='auto',
+            interpolation='nearest',
+        )
+        ax2.set_title('log10(Distance error) heatmap')
+        ax2.set_xlabel('leaf')
+        ax2.set_ylabel('p (order)')
+        ax2.set_xticks(np.arange(len(unique_leaf)))
+        ax2.set_xticklabels([str(x) for x in unique_leaf], rotation=45, ha='right')
+        ax2.set_yticks(np.arange(len(unique_p)))
+        ax2.set_yticklabels([str(x) for x in unique_p])
+        cbar2 = fig.colorbar(im2, ax=ax2, fraction=0.046, pad=0.04)
+        cbar2.set_label('log10(Σ‖p−p_ref‖)')
+
+        # Runtime vs error scatter with Pareto front
+        ax3.scatter(dist_err, runtime, c=p_vals, cmap='viridis', s=40, alpha=0.75, edgecolors='none')
+        ax3.scatter(dist_err[pareto_idx], runtime[pareto_idx], facecolors='none', edgecolors='black', s=90, linewidths=1.5, label='Pareto frontier')
+        ax3.set_xscale('log')
+        ax3.set_yscale('log')
+        ax3.set_xlabel('Distance error (Σ‖p−p_ref‖)')
+        ax3.set_ylabel('Runtime (s)')
+        ax3.set_title('Runtime vs error (colored by p)')
+        ax3.grid(True, linestyle='--', alpha=0.35)
+        ax3.legend(loc='best', fontsize=9)
+
+        fig.suptitle(
+            f'FMM combined tuning (p × leaf) — Bodies={fixed_bodies}, Nodes={fixed_nodes}, Threads={fixed_threads}',
+            fontsize=13,
+            fontweight='bold',
+        )
+        plt.tight_layout()
+        plt.savefig(output_file, dpi=300, bbox_inches='tight')
+        plt.close()
+        print(f"Generated enhanced plot: {output_file}")
+        return True
+    except Exception as exc:
+        print(f"Error generating grid plot from {data_file}: {exc}")
+        return False
+
 def main():
     if len(sys.argv) < 2:
         print("Usage: python3 plot_enhanced.py <benchmark_directory>")
@@ -378,6 +494,7 @@ def main():
     data_threads = os.path.join(benchmark_dir, 'data_threads.dat')
     data_nodes = os.path.join(benchmark_dir, 'data_nodes.dat')
     data_theta = os.path.join(benchmark_dir, 'data_theta.dat')
+    data_grid = os.path.join(benchmark_dir, 'data_fmm_grid.dat')
     
     # Extract fixed parameters from data files
     if os.path.exists(data_bodies):
@@ -404,6 +521,7 @@ def main():
     plot_threads_file = os.path.join(benchmark_dir, 'plot_threads.png')
     plot_nodes_file = os.path.join(benchmark_dir, 'plot_nodes.png')
     plot_theta_file = os.path.join(benchmark_dir, 'plot_theta.png')
+    plot_grid_file = os.path.join(benchmark_dir, 'plot_fmm_grid.png')
     
     success_count = 0
     
@@ -421,6 +539,10 @@ def main():
     
     if os.path.exists(data_theta) and os.path.getsize(data_theta) > 20:
         if plot_theta_enhanced(data_theta, plot_theta_file, fixed_bodies, fixed_nodes, fixed_threads, accuracy_label):
+            success_count += 1
+
+    if os.path.exists(data_grid) and os.path.getsize(data_grid) > 20:
+        if plot_fmm_grid_enhanced(data_grid, plot_grid_file, fixed_bodies, fixed_nodes, fixed_threads):
             success_count += 1
     
     print(f"\nSuccessfully generated {success_count} enhanced plots!")

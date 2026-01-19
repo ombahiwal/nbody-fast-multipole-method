@@ -52,8 +52,10 @@ fmm_depth=${9:-${FMM_DEPTH:-"-1"}}
 # Optional FMM-only sweeps (disabled by default)
 sweep_fmm_leaf=${SWEEP_FMM_LEAF:-0}
 sweep_fmm_depth=${SWEEP_FMM_DEPTH:-0}
+sweep_fmm_grid=${SWEEP_FMM_GRID:-0}
 fmm_leaf_values=(${FMM_LEAF_VALUES:-"25 50 100 200"})
 fmm_depth_values=(${FMM_DEPTH_VALUES:-"-1 3 4 5"})
+fmm_order_values=(${FMM_ORDER_VALUES:-"2 3 4 5 6 7"})
 
 method=$(echo "$method" | tr '[:upper:]' '[:lower:]')
 if [ "$method" = "bh" ]; then
@@ -61,6 +63,7 @@ if [ "$method" = "bh" ]; then
     fixed_accuracy="$theta"
     sweep_fmm_leaf=0
     sweep_fmm_depth=0
+    sweep_fmm_grid=0
 else
     accuracy_label="order"
     fixed_accuracy="$fmm_order"
@@ -120,6 +123,10 @@ data_depth_file="$benchmark_dir/data_fmm_depth.dat"
 plot_depth_file="$benchmark_dir/plot_fmm_depth.png"
 reference_depth_state_file="$benchmark_dir/${scenario_base}_depth_reference.csv"
 
+data_grid_file="$benchmark_dir/data_fmm_grid.dat"
+plot_grid_file="$benchmark_dir/plot_fmm_grid.png"
+reference_grid_state_file="$benchmark_dir/${scenario_base}_grid_reference.csv"
+
 echo "bodies nodes threads total_time" > "$data_bodies_file"
 echo "nodes threads total_time speedup efficiency" > "$data_threads_file"
 echo "threads nodes total_time speedup efficiency" > "$data_nodes_file"
@@ -135,6 +142,10 @@ fi
 
 if [ "$method" = "fmm" ] && [ "$sweep_fmm_depth" != "0" ]; then
     echo "depth runtime distance_error energy_drift relative_energy_error" > "$data_depth_file"
+fi
+
+if [ "$method" = "fmm" ] && [ "$sweep_fmm_grid" != "0" ]; then
+    echo "order leaf runtime distance_error energy_drift relative_energy_error" > "$data_grid_file"
 fi
 
 body_counts=(1000 10000 50000 100000 200000 300000)
@@ -771,6 +782,93 @@ plot "$data_depth_file" using 1:2 with linespoints title "Runtime" lc rgb "blue"
      "$data_depth_file" using 1:4 axes x1y2 with linespoints title "Energy Drift" lc rgb "red" pt 7 ps 1.5, \
      "$data_depth_file" using 1:5 axes x1y2 with linespoints title "Relative Energy Error" lc rgb "green" pt 7 ps 1.5
 EOF
+fi
+
+if [ "$method" = "fmm" ] && [ "$sweep_fmm_grid" != "0" ]; then
+    echo "Starting Phase 7: Combined FMM sweep over (p, leaf) (2 nodes)"
+
+    original_fmm_leaf="$fmm_leaf"
+    sorted_p_values=($(printf "%s\n" "${fmm_order_values[@]}" | sort -n))
+    sorted_leaf_values=($(printf "%s\n" "${fmm_leaf_values[@]}" | sort -n))
+
+    grid_reference_found=false
+    for ((ip=${#sorted_p_values[@]}-1; ip>=0; ip--)); do
+        ref_p="${sorted_p_values[$ip]}"
+        for ref_leaf in "${sorted_leaf_values[@]}"; do
+            fmm_leaf="$ref_leaf"
+            metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$ref_p")
+            simulation_time_ref=$(echo "$metrics_ref" | awk '{print $1}')
+            total_time_ref=$(echo "$metrics_ref" | awk '{print $2}')
+            energy_drift_ref=$(echo "$metrics_ref" | awk '{print $5}')
+            if [ "$simulation_time_ref" != "na" ] && [ "$total_time_ref" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
+                grid_reference_p="$ref_p"
+                grid_reference_leaf="$ref_leaf"
+                grid_reference_found=true
+                break
+            fi
+        done
+        if [ "$grid_reference_found" = true ]; then
+            break
+        fi
+    done
+
+    if [ "$grid_reference_found" = false ]; then
+        echo "Error: Could not find a valid reference run for grid sweep." >&2
+        exit 1
+    fi
+
+    if [ ! -f "$scenario_save_path" ]; then
+        echo "Error: Expected final state file not found after grid reference run: $scenario_save_path" >&2
+        exit 1
+    fi
+    cp "$scenario_save_path" "$reference_grid_state_file"
+    echo "$grid_reference_p $grid_reference_leaf $total_time_ref 0.0 $energy_drift_ref 1.0" >> "$data_grid_file"
+
+    for p in "${sorted_p_values[@]}"; do
+        for leaf in "${sorted_leaf_values[@]}"; do
+            if [ "$p" = "$grid_reference_p" ] && [ "$leaf" = "$grid_reference_leaf" ]; then
+                continue
+            fi
+            fmm_leaf="$leaf"
+            metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$p")
+            total_time=$(echo "$metrics" | awk '{print $2}')
+            energy_drift=$(echo "$metrics" | awk '{print $5}')
+
+            relative_error="na"
+            if [ "$energy_drift" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
+                if ! relative_error=$(python3 - "$energy_drift" "$energy_drift_ref" <<'PY' 2>/dev/null
+import sys
+try:
+    current = float(sys.argv[1])
+    reference = float(sys.argv[2])
+    if reference == 0.0:
+        raise ZeroDivisionError
+    print(f"{current / reference:.6f}")
+except Exception:
+    raise SystemExit(1)
+PY
+                ); then
+                    relative_error="na"
+                fi
+            fi
+
+            if [ ! -f "$scenario_save_path" ]; then
+                echo "Error: Expected final state file not found after p=$p leaf=$leaf run: $scenario_save_path" >&2
+                exit 1
+            fi
+            distance_error=$(compute_distance_error "$reference_grid_state_file" "$scenario_save_path")
+            echo "$p $leaf $total_time $distance_error $energy_drift $relative_error" >> "$data_grid_file"
+        done
+    done
+    fmm_leaf="$original_fmm_leaf"
+fi
+
+if [ "$method" = "fmm" ] && [ "$sweep_fmm_grid" != "0" ] && [ -f "$data_grid_file" ] && [ $(wc -l < "$data_grid_file") -gt 1 ]; then
+    if [ ! -f "$plot_grid_file" ]; then
+        if command -v python3 &> /dev/null && python3 -c "import matplotlib, numpy" 2>/dev/null && [ -f "$PLOT_SCRIPT" ]; then
+            python3 "$PLOT_SCRIPT" "$benchmark_dir" 2>/dev/null || true
+        fi
+    fi
 fi
 
 echo "Benchmark (2 nodes) complete. Results in $benchmark_dir"

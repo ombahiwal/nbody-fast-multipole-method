@@ -76,8 +76,10 @@ fmm_depth=${9:-${FMM_DEPTH:-"-1"}}
 # Optional FMM-only sweeps (disabled by default)
 sweep_fmm_leaf=${SWEEP_FMM_LEAF:-0}
 sweep_fmm_depth=${SWEEP_FMM_DEPTH:-0}
+sweep_fmm_grid=${SWEEP_FMM_GRID:-0}
 fmm_leaf_values=(${FMM_LEAF_VALUES:-"25 50 100 200"})
 fmm_depth_values=(${FMM_DEPTH_VALUES:-"-1 3 4 5"})
+fmm_order_values=(${FMM_ORDER_VALUES:-"2 3 4 5 6 7"})
 
 method=$(echo "$method" | tr '[:upper:]' '[:lower:]')
 if [ "$method" = "bh" ]; then
@@ -85,6 +87,7 @@ if [ "$method" = "bh" ]; then
     fixed_accuracy="$theta"
     sweep_fmm_leaf=0
     sweep_fmm_depth=0
+    sweep_fmm_grid=0
 else
     accuracy_label="order"
     fixed_accuracy="$fmm_order"
@@ -152,6 +155,10 @@ data_depth_file="$benchmark_dir/data_fmm_depth.dat"
 plot_depth_file="$benchmark_dir/plot_fmm_depth.png"
 reference_depth_state_file="$benchmark_dir/${scenario_base}_depth_reference.csv"
 
+data_grid_file="$benchmark_dir/data_fmm_grid.dat"
+plot_grid_file="$benchmark_dir/plot_fmm_grid.png"
+reference_grid_state_file="$benchmark_dir/${scenario_base}_grid_reference.csv"
+
 # Initialize data files with headers
 echo "bodies nodes threads total_time" > "$data_bodies_file"
 echo "nodes threads total_time speedup efficiency" > "$data_threads_file"
@@ -168,6 +175,10 @@ fi
 
 if [ "$method" = "fmm" ] && [ "$sweep_fmm_depth" != "0" ]; then
     echo "depth runtime distance_error energy_drift relative_energy_error" > "$data_depth_file"
+fi
+
+if [ "$method" = "fmm" ] && [ "$sweep_fmm_grid" != "0" ]; then
+    echo "order leaf runtime distance_error energy_drift relative_energy_error" > "$data_grid_file"
 fi
 
 # Parameter Ranges
@@ -987,6 +998,16 @@ plot "$data_depth_file" using 1:2 with linespoints title "Runtime" lc rgb "blue"
      "$data_depth_file" using 1:5 axes x1y2 with linespoints title "Relative Energy Error" lc rgb "green" pt 7 ps 1.5
 EOF
         echo "Plot generated: $plot_depth_file"
+    fi
+fi
+
+# 7. Combined (p, leaf) grid plot
+if [ "$method" = "fmm" ] && [ "$sweep_fmm_grid" != "0" ] && [ -f "$data_grid_file" ] && [ $(wc -l < "$data_grid_file") -gt 1 ]; then
+    # Prefer the enhanced Python plotter; if unavailable, leave the data file for manual plotting.
+    if [ ! -f "$plot_grid_file" ]; then
+        if command -v python3 &> /dev/null && python3 -c "import matplotlib, numpy" 2>/dev/null && [ -f "$PLOT_SCRIPT" ]; then
+            python3 "$PLOT_SCRIPT" "$benchmark_dir" 2>/dev/null || true
+        fi
     fi
 fi
 
