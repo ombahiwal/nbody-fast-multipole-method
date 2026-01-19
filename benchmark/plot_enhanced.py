@@ -71,7 +71,7 @@ def plot_bodies_enhanced(data_file, output_file, fixed_nodes, fixed_threads, acc
     runtime_margin = max(0.05, (max_runtime - min_runtime) * 0.15)
     ax1.set_ylim(min_runtime - runtime_margin, max_runtime + runtime_margin)
     ax1.set_xlabel('Number of Bodies', fontsize=14, fontweight='bold')
-    ax1.set_ylabel('Total Time (s)', fontsize=14, fontweight='bold')
+    ax1.set_ylabel('Simulation Time (s)', fontsize=14, fontweight='bold')
     ax1.set_title(f'Runtime vs. Number of Bodies\n(MPI Nodes: {fixed_nodes}, '
                   f'OpenMP Threads: {fixed_threads}, {accuracy_label}: {accuracy_value})', 
                   fontsize=14, fontweight='bold')
@@ -125,7 +125,7 @@ def plot_threads_enhanced(data_file, output_file, fixed_nodes, fixed_bodies, acc
         label='Runtime',
     )
     ax.set_xlabel('OpenMP Threads', fontsize=13, fontweight='bold')
-    ax.set_ylabel('Total Time (s)', fontsize=13, fontweight='bold')
+    ax.set_ylabel('Simulation Time (s)', fontsize=13, fontweight='bold')
     ax.set_yscale('log', base=10)
     ax.set_title(
         f'Runtime vs. Threads (Nodes={fixed_nodes}, Bodies={fixed_bodies}, {accuracy_label}={accuracy_value})',
@@ -189,7 +189,7 @@ def plot_nodes_enhanced(data_file, output_file, fixed_threads, fixed_bodies, acc
         label='Runtime',
     )
     ax.set_xlabel('MPI Nodes', fontsize=13, fontweight='bold')
-    ax.set_ylabel('Total Time (s)', fontsize=13, fontweight='bold')
+    ax.set_ylabel('Simulation Time (s)', fontsize=13, fontweight='bold')
     ax.set_yscale('log', base=10)
     ax.set_title(
         f'Runtime vs. Nodes (Threads/rank={fixed_threads}, Bodies={fixed_bodies}, {accuracy_label}={accuracy_value})',
@@ -261,7 +261,7 @@ def plot_theta_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, fixed
         label='Runtime',
     )
     ax.set_xlabel(f'{accuracy_label}', fontsize=13, fontweight='bold')
-    ax.set_ylabel('Runtime (s)', fontsize=13, fontweight='bold')
+    ax.set_ylabel('Simulation Time (s)', fontsize=13, fontweight='bold')
     ax.set_yscale('log')
     ax.set_title(
         f'Runtime vs. {accuracy_label} (Bodies={fixed_bodies}, Nodes={fixed_nodes}, Threads={fixed_threads})',
@@ -457,6 +457,22 @@ def plot_fmm_grid_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, fi
         print(f"Error generating grid plot from {data_file}: {exc}")
         return False
 
+
+def resolve_accuracy_data(benchmark_dir, meta):
+    """Return the accuracy data path (theta for BH, order for FMM)."""
+    accuracy_label = str(meta.get("accuracy_label", "")).lower()
+    method = str(meta.get("method", "")).lower()
+    prefer_order = method == "fmm" or accuracy_label == "order"
+    if prefer_order:
+        candidates = ["data_order.dat", "data_theta.dat"]
+    else:
+        candidates = ["data_theta.dat", "data_order.dat"]
+    for name in candidates:
+        path = os.path.join(benchmark_dir, name)
+        if os.path.exists(path):
+            return path
+    return None
+
 def main():
     if len(sys.argv) < 2:
         print("Usage: python3 plot_enhanced.py <benchmark_directory>")
@@ -493,7 +509,7 @@ def main():
     data_bodies = os.path.join(benchmark_dir, 'data_bodies.dat')
     data_threads = os.path.join(benchmark_dir, 'data_threads.dat')
     data_nodes = os.path.join(benchmark_dir, 'data_nodes.dat')
-    data_theta = os.path.join(benchmark_dir, 'data_theta.dat')
+    data_theta = resolve_accuracy_data(benchmark_dir, meta)
     data_grid = os.path.join(benchmark_dir, 'data_fmm_grid.dat')
     
     # Extract fixed parameters from data files
@@ -537,7 +553,7 @@ def main():
         if plot_nodes_enhanced(data_nodes, plot_nodes_file, fixed_threads, fixed_bodies, accuracy_label, accuracy_value):
             success_count += 1
     
-    if os.path.exists(data_theta) and os.path.getsize(data_theta) > 20:
+    if data_theta and os.path.getsize(data_theta) > 20:
         if plot_theta_enhanced(data_theta, plot_theta_file, fixed_bodies, fixed_nodes, fixed_threads, accuracy_label):
             success_count += 1
 

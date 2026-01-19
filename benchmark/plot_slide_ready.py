@@ -43,6 +43,18 @@ def load_numeric_table(path: Path) -> Optional[np.ndarray]:
         return None
 
 
+def resolve_accuracy_table(benchmark_dir: Path, meta: dict) -> Optional[np.ndarray]:
+    accuracy_label = str(meta.get("accuracy_label", "")).lower()
+    method = str(meta.get("method", "")).lower()
+    prefer_order = method == "fmm" or accuracy_label == "order"
+    candidates = ["data_order.dat", "data_theta.dat"] if prefer_order else ["data_theta.dat", "data_order.dat"]
+    for name in candidates:
+        table = load_numeric_table(benchmark_dir / name)
+        if table is not None:
+            return table
+    return None
+
+
 def annotate_missing(ax: plt.Axes, message: str) -> None:
     """Visually indicate that a subplot has no data."""
     ax.text(
@@ -239,15 +251,16 @@ def main() -> int:
     data_bodies = load_numeric_table(benchmark_dir / "data_bodies.dat")
     data_threads = load_numeric_table(benchmark_dir / "data_threads.dat")
     data_nodes = load_numeric_table(benchmark_dir / "data_nodes.dat")
-    data_theta = load_numeric_table(benchmark_dir / "data_theta.dat")
     accuracy_label = "θ"
     meta_path = benchmark_dir / "benchmark_meta.json"
+    meta = {}
     if meta_path.exists():
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
             accuracy_label = str(meta.get("accuracy_label", accuracy_label))
         except Exception:
             pass
+    data_theta = resolve_accuracy_table(benchmark_dir, meta)
 
     fig, axes = plt.subplots(2, 2, figsize=(15, 10))
 

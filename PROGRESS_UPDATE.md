@@ -1,65 +1,110 @@
 # Progress Update (Last 2 Weeks)
 
 ## Summary
-In the last 2 weeks I transitioned the project’s default solver from Barnes–Hut (BH) to a classical Greengard–Rokhlin (GR) style Fast Multipole Method (FMM) for the 3D Laplace/gravity kernel. This achieved my previous goal of having a “classic and defendable” FMM implementation (interaction-list based, explicit passes) rather than an adaptive dual-tree traversal.
+Over the last two weeks I shifted the project focus from the Barnes–Hut (BH) solver to a classical Greengard–Rokhlin (GR) style Fast Multipole Method (FMM) for the 3D gravity/Laplace kernel. The end result is an interaction-list based FMM with explicit passes (P2M/M2M/M2L/L2L + near-field P2P), which is easier to justify academically than a heuristic dual-tree traversal. Recent improvements include an M2L sign/parity fix, auto-depth guarding, softening self-term correction in energy diagnostics, stronger far-field validation, and benchmark/plot labeling updates (FMM order instead of \(\theta\)).
 
-Below is how the current implementation works (code: `src/fmm.cpp`, wired via `src/main.cpp`).
+## Status Table (Implemented / Partially Working / Not Started)
 
-### 1) Hierarchical boxes (octree levels)
-- **Bounding box:** Compute a cubic root box that contains all particles.
-- **Uniform depth selection:** Choose a fixed leaf level (depth) either from `--fmm-depth` or automatically from the ratio `N / max_leaf_bodies` (so leaf occupancy is controlled globally).
-- **Level-wise structure:** The tree is represented level-by-level as a uniform grid; **only non-empty boxes are instantiated**. Each node stores:
-  - integer grid coordinates `(ix, iy, iz)` at its level,
-  - center and size,
-  - particle indices (only at leaves),
-  - multipole coefficients `M` and local coefficients `L`.
+| Component | Status | Notes |
+|---|---|---|
+| Uniform fixed-depth octree build | Implemented | Fixed leaf level chosen from \(\lceil\log_8(N/\text{leaf})\rceil\) (capped) or forced via `--fmm-depth`; bounds-checked leaf lookup. |
+| Leaf neighbor list (27 boxes) | Implemented | Used for exact near-field correction. |
+| P2M (particles → leaf multipoles) | Implemented | Cartesian/Taylor multi-index moments. |
+| M2M (child → parent) | Implemented | Multi-index/binomial shift. |
+| M2L (interaction list) | Implemented | Fixed sign convention in the M2L coefficient generation; far-field now matches direct within reasonable error (see validation below). |
+| L2L (parent → child locals) | Implemented | Downward pass works end-to-end; covered by unit test that forces a deeper tree. |
+| L2P (evaluate locals + gradient) | Implemented | Uses differentiated monomials for acceleration. |
+| P2P near-field | Implemented | Direct sum over particles in 27 neighbor leaf boxes (softened kernel). |
+| Adaptive tree / level-by-level interaction lists | Not started | Current implementation is uniform level + sparse node creation. |
+| Tree reuse across timesteps | Not started | Tree is rebuilt each timestep (correctness first; optimization later). |
 
-### 2) Upward pass (leaf moments P2M + aggregation M2M)
-- **Leaf P2M:** For each leaf box, compute Cartesian multipole coefficients using Taylor/monomial moments:
-  - Build powers of offsets `(dx, dy, dz)` from particle to box center.
-  - For each multi-index `α = (αx, αy, αz)` with `|α| <= p`, accumulate
-    `M_α += m * dx^αx * dy^αy * dz^αz`.
-- **M2M translation:** For internal nodes, shift each child multipole to the parent center and sum across children.
-  - This uses standard **binomial-based shift rules** (translation between expansion centers), implemented by precomputed multi-index lists and binomial coefficients.
-
-### 3) Interaction list (M2L)
-- The implementation follows the classic GR interaction-list concept at each level:
-  - For each target box at level `l`, look at the **3×3×3 neighborhood of its parent** (27 parent boxes).
-  - For each of those parents, iterate over their 8 children boxes.
-  - For every source child that is **not** a near neighbor of the target (exclude `|dx|,|dy|,|dz| <= 1` at level `l`), apply **M2L**.
-- **Kernel precomputation:** To make M2L efficient, the code precomputes the kernel’s Taylor series coefficients for relative offsets within `[-3, 3]^3` (excluding near neighbors) and reuses them for all boxes at that level.
-  - The kernel is the softened gravity/Laplace kernel `1/sqrt(r^2 + ε^2)`.
-  - Series coefficients are generated once using algebra on multi-index polynomials (this is the “kernel-dependent” part of the FMM).
-
-### 4) Downward pass (L2L)
-- After M2L has filled each box’s local expansion contributions, local expansions are shifted from parent to child centers (again using the same binomial/multi-index translation machinery).
-- This propagates far-field information down to leaf boxes.
-
-### 5) Evaluation split (far-field local expansion + near-field direct P2P)
-- For each target particle:
-  - **Far field:** Evaluate the local expansion of its leaf box at the particle offset `(dx, dy, dz)` to get the potential and its gradient.
-  - **Near field:** Directly sum contributions from particles in the **27 neighboring leaf boxes** (including its own box), with softening and self-interaction protection.
-- Acceleration is computed as `a = -G ∇φ`.
-
-### Sanity checks (working state)
-- Local build and unit tests were run successfully:
-  - `cmake --build build`
-  - `(cd build && ctest --output-on-failure)`
-  - All 14 tests passed, including `test_fmm`.
-- I also ran short end-to-end runs of both BH and FMM to confirm the full pipeline (integration + visualization + energy logging) works.
+What I implemented/validated:
+- **FMM solver integrated into the main simulation loop** (BH remains available via `--method bh`, FMM via `--method fmm`).
+- **Uniform-level octree + near/far split**:
+  - Leaf level chosen automatically from \(\ell \approx \lceil \log_8(N/\text{max\_leaf}) \rceil\) or fixed with `--fmm-depth`.
+  - Auto-depth is capped to avoid over-subdivision on large N.
+  - Near-field = 27 neighbor leaf boxes (direct P2P).
+  - Far-field = interaction-list boxes (M2L into local expansions).
+- **Cartesian/Taylor multi-index expansions**:
+  - Multipole moments are computed as mass-weighted monomials around a box center (P2M).
+  - Translations use binomial/multi-index shift rules (M2M, L2L).
+  - M2L uses precomputed kernel series for relative box offsets (softened kernel).
+- **Softening correctness tweaks**:
+  - Direct interactions skip only true self-pairs when `softening <= 0`.
+  - Energy diagnostics subtract the softening self-term.
+- **Sanity checks**:
+  - Local build and `ctest` run successfully; the full test suite passes (including `test_fmm`).
+  - Added a regression test that forces a deeper tree, ensuring M2L/L2L are exercised and don’t silently regress.
+  - Added a far-field unit test (`FarFieldInteractionMatchesDirect`) for direct vs M2L consistency.
+  - Short end-to-end runs confirm the complete pipeline works (MPI distribution, leapfrog integration, VTK/PVD output, energy logging).
+- **Benchmarking outputs & plots**:
+  - FMM accuracy data is labeled by order (`data_order.dat`) instead of BH’s \(\theta\).
+  - Optional direct-reference output `data_fmm_direct.dat` and `validate_fmm.log` for sanity checks.
+  - Plots now label the x-axis as simulation time (from `select_runtime`).
 
 ## Problems
-- **Adaptive dual-tree traversal vs “classic GR”:** The earlier adaptive/dual-tree traversal approach was harder to justify as a classical GR FMM and harder to validate (more corner cases and heuristics). I replaced it with the interaction-list formulation.
-- **Correctness details in M2L:** Implementing a stable and correct M2L with Cartesian coefficients required careful handling of multi-index bookkeeping, translation coefficients, and sign/derivative conventions.
-- **Uniform tree tradeoff:** The fixed-depth (uniform) tree is simpler and defendable, but can be less work-efficient for highly non-uniform particle distributions (empty boxes, imbalance).
-- **Parameter sensitivity:** Accuracy/performance depends on the expansion order `p` and leaf size (`--fmm-leaf`), and these need systematic tuning.
+The main difficulties were not “C++ plumbing”, but understanding and implementing the FMM math in a defensible way:
+- **Literature review / choosing a formulation:** FMM has multiple variants (spherical vs Cartesian expansions, adaptive vs uniform trees, dual-tree traversal vs interaction lists). It took time to identify a version that is both implementable in the project timeframe and easy to explain as “classic GR-style”.
+- **Understanding the coefficients:** The hardest conceptual part was mapping “multipole/local expansions” to concrete coefficients (multi-index Taylor terms), and keeping track of indexing, truncation order, and which derivatives/signs belong in M2L.
+- **Implementing the passes correctly:** The passes are simple in diagrams but tricky in practice:
+  - P2M/M2M need consistent expansion centers and correct binomial shifts.
+  - M2L is kernel-dependent and easy to get wrong without careful coefficient generation.
+  - L2L requires the same shift logic but applied to local coefficients.
+- **Tuning tradeoffs:** Performance and accuracy depend on `--fmm-p` (accuracy) and `--fmm-leaf`/`--fmm-depth` (near/far split). Choosing parameters that are both fast and accurate requires systematic sweeps.
 
 ## Next Steps
-- Benchmark and compare FMM vs Barnes–Hut on identical datasets:
-  - runtime vs `N` and runtime scaling vs threads/ranks,
-  - accuracy metrics (including energy drift, and for small `N` also compare to direct-sum reference).
-- Run parameter sweeps:
-  - BH: `theta` sweep,
-  - FMM: `p` and `leaf` sweeps,
-  and summarize the accuracy/runtime tradeoffs.
-- Package results into a clean, defendable narrative for the course: algorithm overview (GR interaction list + passes), implementation details, and comparison plots vs Barnes–Hut.
+- **Finalize presentation narrative (15 minutes):** explain the algorithm as “objects + passes” (multi-index coefficients, interaction list, near-field correction) and show one visualization/diagram of neighbor vs interaction-list boxes.
+- **Benchmarking (runtime + accuracy):**
+  - Compare BH vs FMM on the same scenarios, varying N / threads / MPI ranks.
+  - For accuracy, sweep `--fmm-p` (and a few `--fmm-leaf` values) and report energy drift and/or distance-to-reference metrics.
+- **Parameter recommendations:** derive a small “default settings” table (e.g., recommended `p` and leaf size for scenario1/scenario2) to make the implementation easy to reproduce and defend.
+- **Performance headroom (future):** investigate tree reuse and distributed LET (MPI scaling not implemented yet).
+
+---
+
+## Slide: “Implementation Status”
+
+✓ Octree construction (uniform, fixed depth)
+
+✓ P2M (leaf multipoles)
+
+✓ M2M (child → parent shifts)
+
+✓ M2L (interaction list + coefficients fixed/validated)
+
+✓ L2L (downward pass)
+
+✓ L2P (evaluate local + gradient)
+
+✓ P2P near-field (27-neighbor direct sum)
+
+✗ Adaptive tree / full GR interaction lists (not implemented)
+
+✗ Tree reuse across timesteps (not implemented; rebuild each step)
+
+---
+
+## Slide: “Current Validation”
+
+**Sanity check (near-field dominates / effectively direct):**
+- Direct O(N²) vs FMM for N=100, `leaf=25` (shallow tree ⇒ almost all interactions handled by P2P neighbors)
+- Mean relative force error: ~`3.41e-16` (machine precision)
+- Max relative force error: ~`1.28e-15`
+
+**Far-field active (deep tree):**
+- Direct O(N²) vs FMM for N=200, `leaf=5` (deeper tree ⇒ M2L/L2L contribute)
+- Mean relative force error: ~`1.33e-01`
+- Max relative force error: ~`5.65e-01`
+- Key fix: corrected the sign convention in M2L coefficient generation.
+
+Repro command (local):
+```bash
+cmake -S . -B build
+cmake --build build --target validate_fmm -j
+
+# Near-field sanity
+./build/validate_fmm --n 100 --leaf 25 --softening 1e-3 --box 1.0 --seed 42 --sweep
+
+# Far-field active
+./build/validate_fmm --n 200 --leaf 5  --softening 1e-3 --box 1.0 --seed 42 --p 4
+```

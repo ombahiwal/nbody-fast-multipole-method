@@ -125,6 +125,38 @@ TEST(FMMTest, ExternalTargetInEmptyLeafMatchesDirect) {
     destroyFmmTree(tree);
 }
 
+TEST(FMMTest, FarFieldInteractionMatchesDirect) {
+    std::vector<double> masses = {1.0, 2.0};
+    std::vector<Position> positions = {
+        {0.0, 0.0, 0.0},
+        {3.0, 3.0, 3.0},
+    };
+
+    FmmTree* tree = nullptr;
+    FmmParameters params;
+    params.order = 4;
+    params.max_leaf_bodies = 1;
+    params.max_depth = 2;
+    params.softening = 1e-6;
+
+    std::vector<Acceleration> local_accelerations(positions.size());
+    computeAccelerationsFMM(masses, positions, masses, positions,
+                            local_accelerations, 1.0, tree, params);
+
+    const double tol = 1e-3;
+    for (size_t i = 0; i < positions.size(); ++i) {
+        Acceleration ref = directAcceleration(masses, positions, static_cast<int>(i), 1.0, params.softening);
+        double dx = local_accelerations[i].ax - ref.ax;
+        double dy = local_accelerations[i].ay - ref.ay;
+        double dz = local_accelerations[i].az - ref.az;
+        double err = std::sqrt(dx * dx + dy * dy + dz * dz);
+        double ref_norm = std::sqrt(ref.ax * ref.ax + ref.ay * ref.ay + ref.az * ref.az);
+        EXPECT_LE(err, tol * (1.0 + ref_norm));
+    }
+
+    destroyFmmTree(tree);
+}
+
 TEST(FMMTest, DeeperTreeFarFieldIsReasonable) {
     const int n = 128;
     const double G = 1.0;

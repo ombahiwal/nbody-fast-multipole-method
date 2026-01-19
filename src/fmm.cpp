@@ -5,6 +5,7 @@
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <unordered_map>
 #include <vector>
 
 #include <mpi.h>
@@ -149,7 +150,6 @@ struct Kernel {
                 }
                 int gamma_idx = index2(gx, gy, gz);
                 double coeff = (alpha.order % 2 == 0) ? 1.0 : -1.0;
-                coeff *= (beta.order % 2 == 0) ? 1.0 : -1.0;
                 coeff *= binom[gx][alpha.x] * binom[gy][alpha.y] * binom[gz][alpha.z];
                 terms.push_back({alpha_idx, gamma_idx, coeff});
             }
@@ -317,11 +317,16 @@ public:
         evaluateTargets(targets, nullptr, &pot, 0.0);
     }
 
+    double softening() const {
+        return params_.softening;
+    }
+
 private:
     const std::vector<double>* masses_;
     const std::vector<Position>* positions_;
     FmmParameters params_;
     fmm_detail::Kernel kernel_;
+    static constexpr int kMaxAutoDepth = 8;
     int leaf_level_ = 0;
     double root_size_ = 1.0;
     Position root_center_{};
@@ -340,6 +345,26 @@ private:
         computeMultipoles();
         buildM2LCoeffs();
         computeLocals();
+    }
+
+    int maxOccupancyAtLevel(int level) const {
+        const auto& positions = *positions_;
+        int dim = 1 << level;
+        std::unordered_map<int, int> counts;
+        counts.reserve(positions.size());
+        int max_count = 0;
+
+        for (const auto& pos : positions) {
+            int ix = coordToIndex(pos.x, min_corner_.x, dim);
+            int iy = coordToIndex(pos.y, min_corner_.y, dim);
+            int iz = coordToIndex(pos.z, min_corner_.z, dim);
+            int idx = gridIndex(level, ix, iy, iz);
+            int count = ++counts[idx];
+            if (count > max_count) {
+                max_count = count;
+            }
+        }
+        return max_count;
     }
 
     void computeBounds() {
@@ -387,6 +412,13 @@ private:
                 leaf_level_ = static_cast<int>(std::ceil(std::log(ratio) / std::log(8.0)));
                 leaf_level_ = std::max(0, leaf_level_);
             }
+            // Cap auto depth to avoid massive uniform grids; clustered data may still exceed max_leaf.
+            leaf_level_ = std::min(leaf_level_, kMaxAutoDepth);
+            int max_count = maxOccupancyAtLevel(leaf_level_);
+            while (max_count > max_leaf && leaf_level_ < kMaxAutoDepth) {
+                ++leaf_level_;
+                max_count = maxOccupancyAtLevel(leaf_level_);
+            }
         }
     }
 
@@ -403,7 +435,9 @@ private:
         }
 
         nodes_.clear();
-        nodes_.reserve(static_cast<size_t>(std::pow(8.0, leaf_level_ + 1)));
+        size_t estimated_nodes = std::max<size_t>(
+            1, positions_->size() * static_cast<size_t>(leaf_level_ + 1));
+        nodes_.reserve(estimated_nodes);
         createNode(0, 0, 0, 0, -1);
     }
 
@@ -729,6 +763,14 @@ private:
     }
 
     int locateLeaf(const Position& pos) const {
+        double max_x = min_corner_.x + root_size_;
+        double max_y = min_corner_.y + root_size_;
+        double max_z = min_corner_.z + root_size_;
+        if (pos.x < min_corner_.x || pos.x > max_x ||
+            pos.y < min_corner_.y || pos.y > max_y ||
+            pos.z < min_corner_.z || pos.z > max_z) {
+            return -1;
+        }
         int dim = 1 << leaf_level_;
         int ix = coordToIndex(pos.x, min_corner_.x, dim);
         int iy = coordToIndex(pos.y, min_corner_.y, dim);
@@ -772,7 +814,7 @@ private:
                     double ry = src_pos.y - target.y;
                     double rz = src_pos.z - target.z;
                     double dist2 = rx * rx + ry * ry + rz * rz;
-                    if (dist2 < fmm_detail::kTiny) {
+                    if (dist2 < fmm_detail::kTiny && soft <= 0.0) {
                         continue;
                     }
                     dist2 += soft * soft;
@@ -845,7 +887,7 @@ private:
                     double ry = src_pos.y - targets[i].y;
                     double rz = src_pos.z - targets[i].z;
                     double dist2 = rx * rx + ry * ry + rz * rz;
-                    if (dist2 < fmm_detail::kTiny) {
+                    if (dist2 < fmm_detail::kTiny && soft <= 0.0) {
                         continue;
                     }
                     dist2 += soft * soft;
@@ -933,9 +975,14 @@ void computeGlobalEnergiesParallelFMM(const std::vector<double>& masses,
     if (tree != nullptr) {
         std::vector<double> local_potentials;
         tree->evaluatePotentials(local_positions, local_potentials);
+        double soft = tree->softening();
         #pragma omp parallel for reduction(+:local_potential) schedule(static)
         for (int i = 0; i < local_n; i++) {
-            local_potential += -G * masses[start_i + i] * local_potentials[i];
+            double phi = local_potentials[i];
+            if (soft > 0.0) {
+                phi -= masses[start_i + i] / soft;
+            }
+            local_potential += -G * masses[start_i + i] * phi;
         }
     } else {
         size_t N = masses.size();

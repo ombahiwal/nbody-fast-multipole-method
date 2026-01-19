@@ -31,6 +31,7 @@ Threads are per rank.
 - **Threads** (`data_threads.dat`, 4 nodes) – throughput plateaus around **5.84–5.92 s** once ≥12 threads/rank; 12 threads give the best efficiency, while 24–28 threads barely improve wall time because of memory bandwidth.
 	![Threads sweep](scenario2_300000__dt_1h_tend_1d_vs_1d_bh_theta_1.05/plot_threads.png)
 - **Theta (Barnes–Hut)** (`data_theta.dat`, 4 nodes × 12 threads) – θ = 0.7–1.05 finishes in **6–7.4 s** with ∑‖Δp‖ ≤ 10⁻⁶ AU; θ ≥ 1.2 is slightly faster (≈5.6 s) but distance error jumps to 10⁻⁴ AU and beyond, while θ = 0.1 is exact but 200 s+.
+- **Order (FMM)** (`data_order.dat`) – same accuracy sweep layout as above, keyed by expansion order p.
 	![Theta sweep](scenario2_300000__dt_1h_tend_1d_vs_1d_bh_theta_1.05/plot_theta.png)
 
 ---

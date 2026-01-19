@@ -75,6 +75,16 @@ def annotate_missing(ax: plt.Axes, message: str) -> None:
     ax.set_axis_off()
 
 
+def load_accuracy_xy(benchmark_dir: Path, prefer_order: bool) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+    candidates = ["data_order.dat", "data_theta.dat"] if prefer_order else ["data_theta.dat", "data_order.dat"]
+    for name in candidates:
+        data = load_table(benchmark_dir / name)
+        xy = extract_xy(data, 0, 1)
+        if xy is not None:
+            return xy
+    return None
+
+
 def plot_overlay(
     ax: plt.Axes,
     bh_xy: Optional[Tuple[np.ndarray, np.ndarray]],
@@ -138,8 +148,10 @@ def main() -> int:
     bh_nodes = extract_xy(load_table(bh_dir / "data_nodes.dat"), 1, 2)
     fmm_nodes = extract_xy(load_table(fmm_dir / "data_nodes.dat"), 1, 2)
 
-    bh_acc = extract_xy(load_table(bh_dir / "data_theta.dat"), 0, 1)
-    fmm_acc = extract_xy(load_table(fmm_dir / "data_theta.dat"), 0, 1)
+    bh_prefer_order = str(bh_meta.get("method", "")).lower() == "fmm" or str(bh_meta.get("accuracy_label", "")).lower() == "order"
+    fmm_prefer_order = str(fmm_meta.get("method", "")).lower() == "fmm" or str(fmm_meta.get("accuracy_label", "")).lower() == "order"
+    bh_acc = load_accuracy_xy(bh_dir, bh_prefer_order)
+    fmm_acc = load_accuracy_xy(fmm_dir, fmm_prefer_order)
 
     fig, axes = plt.subplots(2, 2, figsize=(14, 10), dpi=150)
 
@@ -150,7 +162,7 @@ def main() -> int:
         bh_label,
         fmm_label,
         xlabel="Bodies",
-        ylabel="Total time [s]",
+        ylabel="Simulation time [s]",
         title="Runtime vs Bodies",
         xscale="log",
         yscale="log",
@@ -163,7 +175,7 @@ def main() -> int:
         bh_label,
         fmm_label,
         xlabel="OpenMP threads",
-        ylabel="Total time [s]",
+        ylabel="Simulation time [s]",
         title="Runtime vs Threads",
     )
 
@@ -174,7 +186,7 @@ def main() -> int:
         bh_label,
         fmm_label,
         xlabel="MPI nodes",
-        ylabel="Total time [s]",
+        ylabel="Simulation time [s]",
         title="Runtime vs Nodes",
     )
 
@@ -185,7 +197,7 @@ def main() -> int:
         bh_label,
         fmm_label,
         xlabel="Accuracy parameter (theta or p)",
-        ylabel="Total time [s]",
+        ylabel="Simulation time [s]",
         title="Runtime vs Accuracy Parameter",
     )
 

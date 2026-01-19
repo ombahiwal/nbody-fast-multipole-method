@@ -59,15 +59,11 @@ fmm_order_values=(${FMM_ORDER_VALUES:-"2 3 4 5 6 7"})
 
 method=$(echo "$method" | tr '[:upper:]' '[:lower:]')
 if [ "$method" = "bh" ]; then
-    accuracy_label="theta"
-    fixed_accuracy="$theta"
-    sweep_fmm_leaf=0
-    sweep_fmm_depth=0
-    sweep_fmm_grid=0
-else
-    accuracy_label="order"
-    fixed_accuracy="$fmm_order"
+    echo "Error: benchmark_2nodes.sh is FMM-only. Use benchmark/benchmark_compare_methods.sh for BH vs FMM comparisons." >&2
+    exit 1
 fi
+accuracy_label="order"
+fixed_accuracy="$fmm_order"
 
 if [[ "$file" != /* ]]; then
     file="$PROJECT_ROOT/$file"
@@ -110,7 +106,11 @@ plot_threads_file="$benchmark_dir/plot_threads.png"
 data_nodes_file="$benchmark_dir/data_nodes.dat"
 plot_nodes_file="$benchmark_dir/plot_nodes.png"
 
-data_theta_file="$benchmark_dir/data_theta.dat"
+if [ "$method" = "bh" ]; then
+    data_accuracy_file="$benchmark_dir/data_theta.dat"
+else
+    data_accuracy_file="$benchmark_dir/data_order.dat"
+fi
 plot_theta_file="$benchmark_dir/plot_theta.png"
 reference_state_file="$benchmark_dir/${scenario_base}_${accuracy_label}_reference.csv"
 
@@ -131,9 +131,9 @@ echo "bodies nodes threads total_time" > "$data_bodies_file"
 echo "nodes threads total_time speedup efficiency" > "$data_threads_file"
 echo "threads nodes total_time speedup efficiency" > "$data_nodes_file"
 if [ "$method" = "bh" ]; then
-    echo "theta runtime distance_error energy_drift relative_energy_error" > "$data_theta_file"
+    echo "theta runtime distance_error energy_drift relative_energy_error" > "$data_accuracy_file"
 else
-    echo "order runtime distance_error energy_drift relative_energy_error" > "$data_theta_file"
+    echo "order runtime distance_error energy_drift relative_energy_error" > "$data_accuracy_file"
 fi
 
 if [ "$method" = "fmm" ] && [ "$sweep_fmm_leaf" != "0" ]; then
@@ -473,7 +473,7 @@ if [ ! -f "$scenario_save_path" ]; then
 fi
 cp "$scenario_save_path" "$reference_state_file"
 distance_error_ref="0.0"
-echo "$reference_param $total_time_ref $distance_error_ref $energy_drift_ref 1.0" >> "$data_theta_file"
+echo "$reference_param $total_time_ref $distance_error_ref $energy_drift_ref 1.0" >> "$data_accuracy_file"
 
 for current_param in "${sorted_accuracy_values[@]}"; do
     if [ "$current_param" = "$reference_param" ]; then
@@ -506,7 +506,7 @@ PY
     else
         relative_error="na"
     fi
-    echo "$current_param $total_time $distance_error $energy_drift $relative_error" >> "$data_theta_file"
+    echo "$current_param $total_time $distance_error $energy_drift $relative_error" >> "$data_accuracy_file"
 done
 
 # =======================
@@ -727,7 +727,7 @@ plot "$data_nodes_file" using 2:4 with linespoints title "Speedup" lc rgb "blue"
 EOF
 fi
 
-if [ -f "$data_theta_file" ] && [ $(wc -l < "$data_theta_file") -gt 1 ]; then
+if [ -f "$data_accuracy_file" ] && [ $(wc -l < "$data_accuracy_file") -gt 1 ]; then
     gnuplot <<EOF
 set terminal pngcairo size 1200,800 enhanced font "Arial,12"
 set output "$plot_theta_file"
@@ -739,10 +739,10 @@ set grid
 set key outside
 set ytics nomirror
 set y2tics
-plot "$data_theta_file" using 1:2 with linespoints title "Runtime" lc rgb "blue" pt 7 ps 1.5, \
-     "$data_theta_file" using 1:3 axes x1y2 with linespoints title "Distance Error" lc rgb "purple" pt 7 ps 1.5, \
-     "$data_theta_file" using 1:4 axes x1y2 with linespoints title "Energy Drift" lc rgb "red" pt 7 ps 1.5, \
-     "$data_theta_file" using 1:5 axes x1y2 with linespoints title "Relative Energy Error" lc rgb "green" pt 7 ps 1.5
+plot "$data_accuracy_file" using 1:2 with linespoints title "Runtime" lc rgb "blue" pt 7 ps 1.5, \
+     "$data_accuracy_file" using 1:3 axes x1y2 with linespoints title "Distance Error" lc rgb "purple" pt 7 ps 1.5, \
+     "$data_accuracy_file" using 1:4 axes x1y2 with linespoints title "Energy Drift" lc rgb "red" pt 7 ps 1.5, \
+     "$data_accuracy_file" using 1:5 axes x1y2 with linespoints title "Relative Energy Error" lc rgb "green" pt 7 ps 1.5
 EOF
 fi
 

@@ -21,6 +21,17 @@ def load_meta(benchmark_dir):
     except Exception:
         return {}
 
+def resolve_accuracy_data(benchmark_dir, meta):
+    accuracy_label = str(meta.get("accuracy_label", "")).lower()
+    method = str(meta.get("method", "")).lower()
+    prefer_order = method == "fmm" or accuracy_label == "order"
+    candidates = ["data_order.dat", "data_theta.dat"] if prefer_order else ["data_theta.dat", "data_order.dat"]
+    for name in candidates:
+        path = os.path.join(benchmark_dir, name)
+        if os.path.exists(path):
+            return path
+    return None
+
 def plot_bodies(data_file, output_file, meta):
     """Plot runtime vs number of bodies"""
     data = np.loadtxt(data_file, skiprows=1)
@@ -29,7 +40,7 @@ def plot_bodies(data_file, output_file, meta):
     fig, ax = plt.subplots(figsize=(12, 8), dpi=150)
     ax.plot(bodies, time, 'o-', linewidth=2, markersize=8, color='blue')
     ax.set_xlabel('Number of Bodies', fontsize=12)
-    ax.set_ylabel('Total Time (s)', fontsize=12)
+    ax.set_ylabel('Simulation Time (s)', fontsize=12)
     accuracy_label = meta.get("accuracy_label")
     accuracy_value = meta.get("accuracy_value")
     subtitle = f"MPI Nodes: {int(nodes[0])}, OpenMP Threads: {int(threads[0])}"
@@ -52,7 +63,7 @@ def plot_threads(data_file, output_file, meta):
     fig, ax = plt.subplots(figsize=(12, 8), dpi=150)
     ax.plot(threads, time, 'o-', linewidth=2, markersize=8, color='green')
     ax.set_xlabel('OpenMP Threads', fontsize=12)
-    ax.set_ylabel('Total Time (s)', fontsize=12)
+    ax.set_ylabel('Simulation Time (s)', fontsize=12)
     accuracy_label = meta.get("accuracy_label")
     accuracy_value = meta.get("accuracy_value")
     subtitle = f"MPI Nodes: {int(nodes[0])}, Bodies: fixed"
@@ -73,7 +84,7 @@ def plot_nodes(data_file, output_file, meta):
     fig, ax = plt.subplots(figsize=(12, 8), dpi=150)
     ax.plot(nodes, time, 'o-', linewidth=2, markersize=8, color='red')
     ax.set_xlabel('MPI Nodes', fontsize=12)
-    ax.set_ylabel('Total Time (s)', fontsize=12)
+    ax.set_ylabel('Simulation Time (s)', fontsize=12)
     accuracy_label = meta.get("accuracy_label")
     accuracy_value = meta.get("accuracy_value")
     subtitle = f"OpenMP Threads: {int(threads[0])}, Bodies: fixed"
@@ -99,7 +110,7 @@ def plot_theta(data_file, output_file, meta):
     line2 = ax2.plot(theta, distance_diff, 's-', linewidth=2, markersize=8, color='red', label='Distance Sum Diff')
     
     ax1.set_xlabel(f'{accuracy_label}', fontsize=12)
-    ax1.set_ylabel('Runtime (s)', fontsize=12, color='blue')
+    ax1.set_ylabel('Simulation Time (s)', fontsize=12, color='blue')
     ax2.set_ylabel('Distance Sum Difference', fontsize=12, color='red')
     ax1.set_title(f'Runtime and Distance Sum Difference vs. {accuracy_label}', fontsize=14)
     
@@ -131,7 +142,7 @@ def main():
     data_bodies = os.path.join(benchmark_dir, 'data_bodies.dat')
     data_threads = os.path.join(benchmark_dir, 'data_threads.dat')
     data_nodes = os.path.join(benchmark_dir, 'data_nodes.dat')
-    data_theta = os.path.join(benchmark_dir, 'data_theta.dat')
+    data_theta = resolve_accuracy_data(benchmark_dir, meta)
     
     plot_bodies_file = os.path.join(benchmark_dir, 'plot_bodies.png')
     plot_threads_file = os.path.join(benchmark_dir, 'plot_threads.png')
@@ -149,7 +160,7 @@ def main():
     if os.path.exists(data_nodes) and os.path.getsize(data_nodes) > 20:
         plot_nodes(data_nodes, plot_nodes_file, meta)
     
-    if os.path.exists(data_theta) and os.path.getsize(data_theta) > 20:
+    if data_theta and os.path.getsize(data_theta) > 20:
         plot_theta(data_theta, plot_theta_file, meta)
     
     print("All plots generated!")

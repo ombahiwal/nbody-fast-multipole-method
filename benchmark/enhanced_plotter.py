@@ -40,6 +40,18 @@ def load_data_with_stats(data_file, num_runs=1):
         print(f"Error loading {data_file}: {e}")
         return None
 
+
+def resolve_accuracy_data(benchmark_dir, meta):
+    accuracy_label = str(meta.get("accuracy_label", "")).lower()
+    method = str(meta.get("method", "")).lower()
+    prefer_order = method == "fmm" or accuracy_label == "order"
+    candidates = ["data_order.dat", "data_theta.dat"] if prefer_order else ["data_theta.dat", "data_order.dat"]
+    for name in candidates:
+        path = os.path.join(benchmark_dir, name)
+        if os.path.exists(path):
+            return path
+    return None
+
 def plot_bodies_enhanced(data_file, output_file, fixed_nodes, fixed_threads, accuracy_label, accuracy_value):
     """Enhanced plot: Runtime vs. Number of Bodies"""
     data = load_data_with_stats(data_file)
@@ -73,7 +85,7 @@ def plot_bodies_enhanced(data_file, output_file, fixed_nodes, fixed_threads, acc
     ax1.set_xscale('log')
     ax1.set_yscale('log')
     ax1.set_xlabel('Number of Bodies', fontsize=14, fontweight='bold')
-    ax1.set_ylabel('Total Time (s)', fontsize=14, fontweight='bold')
+    ax1.set_ylabel('Simulation Time (s)', fontsize=14, fontweight='bold')
     ax1.set_title(f'Runtime vs. Number of Bodies\n(MPI Nodes: {fixed_nodes}, '
                   f'OpenMP Threads: {fixed_threads}, {accuracy_label}: {accuracy_value})', 
                   fontsize=14, fontweight='bold')
@@ -130,7 +142,7 @@ def plot_threads_enhanced(data_file, output_file, fixed_nodes, fixed_bodies, acc
     ax1.plot(threads, runtime, 'o-', linewidth=2.5, 
              markersize=10, color='#2ca02c', label='Runtime', zorder=3)
     ax1.set_xlabel('OpenMP Threads', fontsize=14, fontweight='bold')
-    ax1.set_ylabel('Total Time (s)', fontsize=14, fontweight='bold', color='#2ca02c')
+    ax1.set_ylabel('Simulation Time (s)', fontsize=14, fontweight='bold', color='#2ca02c')
     ax1.set_title(f'Runtime vs. OpenMP Threads\n(MPI Nodes: {fixed_nodes}, '
                   f'Bodies: {fixed_bodies}, {accuracy_label}: {accuracy_value})', 
                   fontsize=14, fontweight='bold')
@@ -196,7 +208,7 @@ def plot_nodes_enhanced(data_file, output_file, fixed_threads, fixed_bodies, acc
     ax1.plot(nodes, runtime, 'o-', linewidth=2.5, 
              markersize=10, color='#d62728', label='Runtime', zorder=3)
     ax1.set_xlabel('MPI Nodes', fontsize=14, fontweight='bold')
-    ax1.set_ylabel('Total Time (s)', fontsize=14, fontweight='bold', color='#d62728')
+    ax1.set_ylabel('Simulation Time (s)', fontsize=14, fontweight='bold', color='#d62728')
     ax1.set_title(f'Runtime vs. MPI Nodes\n(OpenMP Threads: {fixed_threads}, '
                   f'Bodies: {fixed_bodies}, {accuracy_label}: {accuracy_value})', 
                   fontsize=14, fontweight='bold')
@@ -371,7 +383,7 @@ def main():
     data_bodies = os.path.join(benchmark_dir, 'data_bodies.dat')
     data_threads = os.path.join(benchmark_dir, 'data_threads.dat')
     data_nodes = os.path.join(benchmark_dir, 'data_nodes.dat')
-    data_theta = os.path.join(benchmark_dir, 'data_theta.dat')
+    data_theta = resolve_accuracy_data(benchmark_dir, meta)
     
     plot_bodies_file = os.path.join(benchmark_dir, 'plot_bodies_enhanced.png')
     plot_threads_file = os.path.join(benchmark_dir, 'plot_threads_enhanced.png')
@@ -387,7 +399,7 @@ def main():
     if os.path.exists(data_nodes) and os.path.getsize(data_nodes) > 20:
         plot_nodes_enhanced(data_nodes, plot_nodes_file, fixed_threads, fixed_bodies, accuracy_label, accuracy_value)
     
-    if os.path.exists(data_theta) and os.path.getsize(data_theta) > 20:
+    if data_theta and os.path.getsize(data_theta) > 20:
         plot_theta_enhanced(data_theta, plot_theta_file, fixed_bodies, fixed_nodes, fixed_threads, accuracy_label)
     
     print("All enhanced plots generated!")

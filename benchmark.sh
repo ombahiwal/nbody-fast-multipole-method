@@ -20,7 +20,7 @@ set -x
 #   - Number of bodies
 #   - OpenMP thread count
 #   - MPI node count
-#   - Accuracy parameter (theta for BH, order for FMM)
+#   - Accuracy parameter (order for FMM)
 #
 # Usage:
 #   sbatch benchmark.sh [input_file] [dt] [t_end] [vs] [theta] [method] [fmm_order] [fmm_leaf] [fmm_depth]
@@ -73,25 +73,21 @@ fmm_order=${7:-${FMM_ORDER:-"4"}}
 fmm_leaf=${8:-${FMM_LEAF:-"100"}}
 fmm_depth=${9:-${FMM_DEPTH:-"-1"}}
 
-# Optional FMM-only sweeps (disabled by default)
-sweep_fmm_leaf=${SWEEP_FMM_LEAF:-0}
-sweep_fmm_depth=${SWEEP_FMM_DEPTH:-0}
-sweep_fmm_grid=${SWEEP_FMM_GRID:-0}
+# Optional FMM-only sweeps (enabled by default)
+sweep_fmm_leaf=${SWEEP_FMM_LEAF:-1}
+sweep_fmm_depth=${SWEEP_FMM_DEPTH:-1}
+sweep_fmm_grid=${SWEEP_FMM_GRID:-1}
 fmm_leaf_values=(${FMM_LEAF_VALUES:-"25 50 100 200"})
 fmm_depth_values=(${FMM_DEPTH_VALUES:-"-1 3 4 5"})
 fmm_order_values=(${FMM_ORDER_VALUES:-"2 3 4 5 6 7"})
 
 method=$(echo "$method" | tr '[:upper:]' '[:lower:]')
 if [ "$method" = "bh" ]; then
-    accuracy_label="theta"
-    fixed_accuracy="$theta"
-    sweep_fmm_leaf=0
-    sweep_fmm_depth=0
-    sweep_fmm_grid=0
-else
-    accuracy_label="order"
-    fixed_accuracy="$fmm_order"
+    echo "Error: benchmark.sh is FMM-only. Use benchmark/benchmark_compare_methods.sh for BH vs FMM comparisons." >&2
+    exit 1
 fi
+accuracy_label="order"
+fixed_accuracy="$fmm_order"
 
 # Convert relative paths to absolute
 if [[ "$file" != /* ]]; then
@@ -142,7 +138,11 @@ plot_threads_file="$benchmark_dir/plot_threads.png"
 data_nodes_file="$benchmark_dir/data_nodes.dat"
 plot_nodes_file="$benchmark_dir/plot_nodes.png"
 
-data_theta_file="$benchmark_dir/data_theta.dat"
+if [ "$method" = "bh" ]; then
+    data_accuracy_file="$benchmark_dir/data_theta.dat"
+else
+    data_accuracy_file="$benchmark_dir/data_order.dat"
+fi
 plot_theta_file="$benchmark_dir/plot_theta.png"
 reference_state_file="$benchmark_dir/${scenario_base}_${accuracy_label}_reference.csv"
 
@@ -160,13 +160,13 @@ plot_grid_file="$benchmark_dir/plot_fmm_grid.png"
 reference_grid_state_file="$benchmark_dir/${scenario_base}_grid_reference.csv"
 
 # Initialize data files with headers
-echo "bodies nodes threads total_time" > "$data_bodies_file"
-echo "nodes threads total_time speedup efficiency" > "$data_threads_file"
-echo "threads nodes total_time speedup efficiency" > "$data_nodes_file"
+echo "bodies nodes threads simulation_time" > "$data_bodies_file"
+echo "nodes threads simulation_time speedup efficiency" > "$data_threads_file"
+echo "threads nodes simulation_time speedup efficiency" > "$data_nodes_file"
 if [ "$method" = "bh" ]; then
-    echo "theta runtime distance_error energy_drift relative_energy_error" > "$data_theta_file"
+    echo "theta runtime distance_error energy_drift relative_energy_error" > "$data_accuracy_file"
 else
-    echo "order runtime distance_error energy_drift relative_energy_error" > "$data_theta_file"
+    echo "order runtime distance_error energy_drift relative_energy_error" > "$data_accuracy_file"
 fi
 
 if [ "$method" = "fmm" ] && [ "$sweep_fmm_leaf" != "0" ]; then
@@ -315,6 +315,19 @@ run_simulation() {
     echo "$simulation_time $total_time $initial_energy $final_energy $energy_drift"
 }
 
+select_runtime() {
+    local metrics=$1
+    local sim_time
+    local total_time
+    sim_time=$(echo "$metrics" | awk '{print $1}')
+    total_time=$(echo "$metrics" | awk '{print $2}')
+    if [ -z "$sim_time" ] || [ "$sim_time" = "na" ]; then
+        echo "$total_time"
+    else
+        echo "$sim_time"
+    fi
+}
+
 compute_distance_error() {
     local reference_file=$1
     local current_file=$2
@@ -415,8 +428,8 @@ EOF
 echo "Starting Phase 1: Runtime vs. Number of Bodies"
 for bodies in "${body_counts[@]}"; do
     metrics=$(run_simulation "$bodies" "$fixed_nodes" "$fixed_threads" "$fixed_param")
-    total_time=$(echo "$metrics" | awk '{print $2}')
-    echo "$bodies $fixed_nodes $fixed_threads $total_time" >> "$data_bodies_file"
+    runtime=$(select_runtime "$metrics")
+    echo "$bodies $fixed_nodes $fixed_threads $runtime" >> "$data_bodies_file"
 done
 echo "Phase 1 completed."
 
@@ -427,15 +440,15 @@ echo "Starting Phase 2: Runtime vs. OpenMP Threads"
 threads_base_time=""
 for threads in "${thread_counts[@]}"; do
     metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$threads" "$fixed_param")
-    total_time=$(echo "$metrics" | awk '{print $2}')
-    if [ -z "$threads_base_time" ] && [ "$total_time" != "na" ]; then
-        threads_base_time="$total_time"
+    runtime=$(select_runtime "$metrics")
+    if [ -z "$threads_base_time" ] && [ "$runtime" != "na" ]; then
+        threads_base_time="$runtime"
     fi
     speedup="na"
     efficiency="na"
-    if [ -n "$threads_base_time" ] && [ "$threads_base_time" != "na" ] && [ "$total_time" != "na" ]; then
+    if [ -n "$threads_base_time" ] && [ "$threads_base_time" != "na" ] && [ "$runtime" != "na" ]; then
         if ! speedup=$(
-python3 - "$threads_base_time" "$total_time" <<'PY' 2>/dev/null
+python3 - "$threads_base_time" "$runtime" <<'PY' 2>/dev/null
 import sys
 try:
     base = float(sys.argv[1])
@@ -467,7 +480,7 @@ PY
             fi
         fi
     fi
-    echo "$fixed_nodes $threads $total_time $speedup $efficiency" >> "$data_threads_file"
+    echo "$fixed_nodes $threads $runtime $speedup $efficiency" >> "$data_threads_file"
 done
 echo "Phase 2 completed."
 
@@ -478,15 +491,15 @@ echo "Starting Phase 3: Runtime vs. MPI Nodes"
 nodes_base_time=""
 for nodes in "${node_counts[@]}"; do
     metrics=$(run_simulation "$fixed_bodies" "$nodes" "$fixed_threads" "$fixed_param")
-    total_time=$(echo "$metrics" | awk '{print $2}')
-    if [ -z "$nodes_base_time" ] && [ "$total_time" != "na" ]; then
-        nodes_base_time="$total_time"
+    runtime=$(select_runtime "$metrics")
+    if [ -z "$nodes_base_time" ] && [ "$runtime" != "na" ]; then
+        nodes_base_time="$runtime"
     fi
     speedup="na"
     efficiency="na"
-    if [ -n "$nodes_base_time" ] && [ "$nodes_base_time" != "na" ] && [ "$total_time" != "na" ]; then
+    if [ -n "$nodes_base_time" ] && [ "$nodes_base_time" != "na" ] && [ "$runtime" != "na" ]; then
         if ! speedup=$(
-python3 - "$nodes_base_time" "$total_time" <<'PY' 2>/dev/null
+python3 - "$nodes_base_time" "$runtime" <<'PY' 2>/dev/null
 import sys
 try:
     base = float(sys.argv[1])
@@ -518,7 +531,7 @@ PY
             fi
         fi
     fi
-    echo "$fixed_threads $nodes $total_time $speedup $efficiency" >> "$data_nodes_file"
+    echo "$fixed_threads $nodes $runtime $speedup $efficiency" >> "$data_nodes_file"
 done
 echo "Phase 3 completed."
 
@@ -554,12 +567,12 @@ for attempt_param in "${attempt_values[@]}"; do
     metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$attempt_param")
     simulation_time_ref=$(echo "$metrics_ref" | awk '{print $1}')
     total_time_ref=$(echo "$metrics_ref" | awk '{print $2}')
+    runtime_ref=$(select_runtime "$metrics_ref")
     initial_energy_ref=$(echo "$metrics_ref" | awk '{print $3}')
     final_energy_ref=$(echo "$metrics_ref" | awk '{print $4}')
     energy_drift_ref=$(echo "$metrics_ref" | awk '{print $5}')
     
-    if [ "$simulation_time_ref" != "na" ] && [ "$total_time_ref" != "na" ] && \
-       [ "$energy_drift_ref" != "na" ]; then
+    if [ "$runtime_ref" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
         reference_param=$attempt_param
         reference_found=true
         echo "Reference run successful with $accuracy_label: $reference_param"
@@ -578,7 +591,7 @@ if [ "$reference_found" = false ]; then
     exit 1
 fi
 
-echo "Reference run completed: $accuracy_label=$reference_param, TOTAL_TIME=$total_time_ref, ENERGY_DRIFT=$energy_drift_ref"
+echo "Reference run completed: $accuracy_label=$reference_param, RUNTIME=$runtime_ref, ENERGY_DRIFT=$energy_drift_ref"
 
 if [ ! -f "$scenario_save_path" ]; then
     echo "Error: Expected final state file not found after reference run: $scenario_save_path" >&2
@@ -589,7 +602,7 @@ echo "Reference final state captured at $reference_state_file"
 
 # Record reference metrics with baseline errors (relative error = 1.0 for baseline)
 distance_error_ref="0.0"
-echo "$reference_param $total_time_ref $distance_error_ref $energy_drift_ref 1.0" >> "$data_theta_file"
+echo "$reference_param $runtime_ref $distance_error_ref $energy_drift_ref 1.0" >> "$data_accuracy_file"
 
 # Run simulations for other accuracy values (skip the reference since we already ran it)
 for current_param in "${sorted_accuracy_values[@]}"; do
@@ -601,6 +614,7 @@ for current_param in "${sorted_accuracy_values[@]}"; do
     metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$current_param")
     simulation_time=$(echo "$metrics" | awk '{print $1}')
     total_time=$(echo "$metrics" | awk '{print $2}')
+    runtime=$(select_runtime "$metrics")
     initial_energy=$(echo "$metrics" | awk '{print $3}')
     final_energy=$(echo "$metrics" | awk '{print $4}')
     energy_drift=$(echo "$metrics" | awk '{print $5}')
@@ -625,7 +639,7 @@ PY
         relative_error="na"
     fi
 
-    if [ "$simulation_time" = "na" ] || [ "$total_time" = "na" ] || [ "$energy_drift" = "na" ]; then
+    if [ "$runtime" = "na" ] || [ "$energy_drift" = "na" ]; then
         relative_error="na"
     fi
 
@@ -635,12 +649,61 @@ PY
     fi
     distance_error=$(compute_distance_error "$reference_state_file" "$scenario_save_path")
 
-    echo "$accuracy_label: $current_param, TOTAL_TIME: $total_time, Distance Error: $distance_error, Energy Drift: $energy_drift, Relative Error: $relative_error"
+    echo "$accuracy_label: $current_param, RUNTIME: $runtime, Distance Error: $distance_error, Energy Drift: $energy_drift, Relative Error: $relative_error"
 
-    echo "$current_param $total_time $distance_error $energy_drift $relative_error" >> "$data_theta_file"
+    echo "$current_param $runtime $distance_error $energy_drift $relative_error" >> "$data_accuracy_file"
 done
 
 echo "Phase 4 completed."
+
+# =======================
+# Optional: Small-N direct validation for FMM
+# =======================
+if [ "$method" = "fmm" ]; then
+    validate_binary="$BUILD_DIR/validate_fmm"
+    if [ -x "$validate_binary" ]; then
+        validate_n=${VALIDATE_N:-256}
+        validate_seed=${VALIDATE_SEED:-42}
+        validate_softening=${SOFTENING:-"1e-11"}
+        validate_log="$benchmark_dir/validate_fmm.log"
+        validate_data="$benchmark_dir/data_fmm_direct.dat"
+
+        "$validate_binary" \
+            --n "$validate_n" \
+            --p "$fmm_order" \
+            --leaf "$fmm_leaf" \
+            --depth "$fmm_depth" \
+            --softening "$validate_softening" \
+            --box 1.0 \
+            --seed "$validate_seed" > "$validate_log" 2>&1
+
+        python3 - "$validate_log" "$validate_data" "$validate_n" "$fmm_order" "$fmm_leaf" "$fmm_depth" "$validate_softening" <<'PY'
+import re
+import sys
+
+log_path, out_path, n, p, leaf, depth, soft = sys.argv[1:]
+mean = "na"
+max_rel = "na"
+mean_abs = "na"
+
+try:
+    with open(log_path, "r", encoding="utf-8") as handle:
+        for line in handle:
+            if "mean |a_fmm-a_dir|" in line:
+                match = re.search(r"= ([0-9.eE+-]+), max = ([0-9.eE+-]+), mean abs = ([0-9.eE+-]+)", line)
+                if match:
+                    mean, max_rel, mean_abs = match.groups()
+except Exception:
+    pass
+
+with open(out_path, "w", encoding="utf-8") as handle:
+    handle.write("n p leaf depth softening mean_rel max_rel mean_abs\n")
+    handle.write(f"{n} {p} {leaf} {depth} {soft} {mean} {max_rel} {mean_abs}\n")
+PY
+    else
+        echo "Warning: validate_fmm binary not found; skipping direct validation." >&2
+    fi
+fi
 
 # =======================
 # Optional Phase 5: Runtime and Error vs. FMM Leaf Size
@@ -659,8 +722,9 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_leaf" != "0" ]; then
         metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order")
         simulation_time_ref=$(echo "$metrics_ref" | awk '{print $1}')
         total_time_ref=$(echo "$metrics_ref" | awk '{print $2}')
+        runtime_ref=$(select_runtime "$metrics_ref")
         energy_drift_ref=$(echo "$metrics_ref" | awk '{print $5}')
-        if [ "$simulation_time_ref" != "na" ] && [ "$total_time_ref" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
+        if [ "$runtime_ref" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
             leaf_reference_param="$attempt_leaf"
             leaf_reference_found=true
             break
@@ -678,7 +742,7 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_leaf" != "0" ]; then
         exit 1
     fi
     cp "$scenario_save_path" "$reference_leaf_state_file"
-    echo "$leaf_reference_param $total_time_ref 0.0 $energy_drift_ref 1.0" >> "$data_leaf_file"
+    echo "$leaf_reference_param $runtime_ref 0.0 $energy_drift_ref 1.0" >> "$data_leaf_file"
 
     for current_leaf in "${sorted_leaf_values[@]}"; do
         if [ "$current_leaf" = "$leaf_reference_param" ]; then
@@ -689,6 +753,7 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_leaf" != "0" ]; then
 
         metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order")
         total_time=$(echo "$metrics" | awk '{print $2}')
+        runtime=$(select_runtime "$metrics")
         energy_drift=$(echo "$metrics" | awk '{print $5}')
 
         relative_error="na"
@@ -714,7 +779,7 @@ PY
             exit 1
         fi
         distance_error=$(compute_distance_error "$reference_leaf_state_file" "$scenario_save_path")
-        echo "$current_leaf $total_time $distance_error $energy_drift $relative_error" >> "$data_leaf_file"
+        echo "$current_leaf $runtime $distance_error $energy_drift $relative_error" >> "$data_leaf_file"
     done
 
     fmm_leaf="$original_fmm_leaf"
@@ -742,8 +807,9 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_depth" != "0" ]; then
         metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order")
         simulation_time_ref=$(echo "$metrics_ref" | awk '{print $1}')
         total_time_ref=$(echo "$metrics_ref" | awk '{print $2}')
+        runtime_ref=$(select_runtime "$metrics_ref")
         energy_drift_ref=$(echo "$metrics_ref" | awk '{print $5}')
-        if [ "$simulation_time_ref" != "na" ] && [ "$total_time_ref" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
+        if [ "$runtime_ref" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
             depth_reference_param="$attempt_depth"
             depth_reference_found=true
             break
@@ -758,8 +824,9 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_depth" != "0" ]; then
         metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order")
         simulation_time_ref=$(echo "$metrics_ref" | awk '{print $1}')
         total_time_ref=$(echo "$metrics_ref" | awk '{print $2}')
+        runtime_ref=$(select_runtime "$metrics_ref")
         energy_drift_ref=$(echo "$metrics_ref" | awk '{print $5}')
-        if [ "$simulation_time_ref" != "na" ] && [ "$total_time_ref" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
+        if [ "$runtime_ref" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
             depth_reference_param="-1"
             depth_reference_found=true
         fi
@@ -775,7 +842,7 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_depth" != "0" ]; then
         exit 1
     fi
     cp "$scenario_save_path" "$reference_depth_state_file"
-    echo "$depth_reference_param $total_time_ref 0.0 $energy_drift_ref 1.0" >> "$data_depth_file"
+    echo "$depth_reference_param $runtime_ref 0.0 $energy_drift_ref 1.0" >> "$data_depth_file"
 
     for current_depth in "${sorted_depth_values[@]}"; do
         if [ "$current_depth" = "$depth_reference_param" ]; then
@@ -786,6 +853,7 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_depth" != "0" ]; then
 
         metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order")
         total_time=$(echo "$metrics" | awk '{print $2}')
+        runtime=$(select_runtime "$metrics")
         energy_drift=$(echo "$metrics" | awk '{print $5}')
 
         relative_error="na"
@@ -811,7 +879,7 @@ PY
             exit 1
         fi
         distance_error=$(compute_distance_error "$reference_depth_state_file" "$scenario_save_path")
-        echo "$current_depth $total_time $distance_error $energy_drift $relative_error" >> "$data_depth_file"
+        echo "$current_depth $runtime $distance_error $energy_drift $relative_error" >> "$data_depth_file"
     done
 
     fmm_depth="$original_fmm_depth"
@@ -842,7 +910,7 @@ set terminal pngcairo size 1200,800 enhanced font "Arial,12"
 set output "$plot_bodies_file"
 set title "Runtime vs. Number of Bodies\n(MPI Nodes: $fixed_nodes, OpenMP Threads: $fixed_threads, ${accuracy_label}: $fixed_param)"
 set xlabel "Number of Bodies"
-set ylabel "Total Time (s)"
+set ylabel "Simulation Time (s)"
 set grid
 set key top left
 set logscale x
@@ -858,7 +926,7 @@ set terminal pngcairo size 1200,800 enhanced font "Arial,12"
 set output "$plot_bodies_file"
 set title "Runtime vs. Number of Bodies\n(MPI Nodes: $fixed_nodes, OpenMP Threads: $fixed_threads, ${accuracy_label}: $fixed_param)"
 set xlabel "Number of Bodies"
-set ylabel "Total Time (s)"
+set ylabel "Simulation Time (s)"
 set grid
 set key top left
 set logscale x
@@ -926,7 +994,7 @@ else
 fi
 
 # 4. Runtime and Energy Drift vs. Accuracy
-if [ -f "$data_theta_file" ] && [ $(wc -l < "$data_theta_file") -gt 1 ]; then
+if [ -f "$data_accuracy_file" ] && [ $(wc -l < "$data_accuracy_file") -gt 1 ]; then
     # Enhanced plotter already called above for all plots, just verify
     if [ ! -f "$plot_theta_file" ]; then
         # Fallback to gnuplot if enhanced plotter didn't generate it
@@ -935,17 +1003,17 @@ set terminal pngcairo size 1200,800 enhanced font "Arial,12"
 set output "$plot_theta_file"
 set title "Runtime and Energy Drift vs. ${accuracy_label}\n(Bodies: $fixed_bodies, Nodes: $fixed_nodes, Threads: $fixed_threads)"
 set xlabel "${accuracy_label}"
-set ylabel "Runtime (s)"
+set ylabel "Simulation Time (s)"
 set y2label "Distance / Energy / Relative Error"
 set grid
 set key outside
 set ytics nomirror
 set y2tics
 
-plot "$data_theta_file" using 1:2 with linespoints title "Runtime" lc rgb "blue" pt 7 ps 1.5, \
-     "$data_theta_file" using 1:3 axes x1y2 with linespoints title "Distance Error" lc rgb "purple" pt 7 ps 1.5, \
-     "$data_theta_file" using 1:4 axes x1y2 with linespoints title "Energy Drift" lc rgb "red" pt 7 ps 1.5, \
-     "$data_theta_file" using 1:5 axes x1y2 with linespoints title "Relative Energy Error" lc rgb "green" pt 7 ps 1.5
+plot "$data_accuracy_file" using 1:2 with linespoints title "Runtime" lc rgb "blue" pt 7 ps 1.5, \
+     "$data_accuracy_file" using 1:3 axes x1y2 with linespoints title "Distance Error" lc rgb "purple" pt 7 ps 1.5, \
+     "$data_accuracy_file" using 1:4 axes x1y2 with linespoints title "Energy Drift" lc rgb "red" pt 7 ps 1.5, \
+     "$data_accuracy_file" using 1:5 axes x1y2 with linespoints title "Relative Energy Error" lc rgb "green" pt 7 ps 1.5
 EOF
         echo "Plot generated: $plot_theta_file"
     fi
@@ -961,7 +1029,7 @@ set terminal pngcairo size 1200,800 enhanced font "Arial,12"
 set output "$plot_leaf_file"
 set title "Runtime and Error vs. FMM Leaf Size\n(Bodies: $fixed_bodies, Nodes: $fixed_nodes, Threads: $fixed_threads, p: $fmm_order)"
 set xlabel "leaf"
-set ylabel "Runtime (s)"
+set ylabel "Simulation Time (s)"
 set y2label "Distance / Energy / Relative Error"
 set grid
 set key outside
@@ -985,7 +1053,7 @@ set terminal pngcairo size 1200,800 enhanced font "Arial,12"
 set output "$plot_depth_file"
 set title "Runtime and Error vs. FMM Fixed Depth\n(Bodies: $fixed_bodies, Nodes: $fixed_nodes, Threads: $fixed_threads, p: $fmm_order, leaf: $fmm_leaf)"
 set xlabel "depth"
-set ylabel "Runtime (s)"
+set ylabel "Simulation Time (s)"
 set y2label "Distance / Energy / Relative Error"
 set grid
 set key outside
