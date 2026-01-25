@@ -311,7 +311,7 @@ PY
 }
 
 fixed_nodes=2
-fixed_threads=8
+fixed_threads=32
 fixed_param="$fixed_accuracy"
 if [[ "$file" =~ scenario2_([0-9]+)\.csv ]]; then
     fixed_bodies=${BASH_REMATCH[1]}

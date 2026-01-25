@@ -403,7 +403,7 @@ PY
 # Phase 1: Runtime vs. Number of Bodies
 # =======================
 fixed_nodes=4
-fixed_threads=12
+fixed_threads=32
 # Accuracy parameter (theta for BH, order for FMM)
 fixed_param="$fixed_accuracy"
 # Extract body count from filename if possible, otherwise use default

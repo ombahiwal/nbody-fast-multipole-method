@@ -137,7 +137,7 @@ else
 fi
 
 # Set OpenMP environment for optimal performance
-export OMP_NUM_THREADS=12
+export OMP_NUM_THREADS=32
 export OMP_PROC_BIND=close
 export OMP_PLACES=cores
 
@@ -147,7 +147,7 @@ echo "  Input file:     $INPUT_FILE"
 echo "  Bodies:         $BODY_COUNT"
 echo "  Nodes:          4"
 echo "  Threads/node:   12"
-echo "  Total threads:  48"
+echo "  Total threads:  128"
 echo "  dt:             1h"
 echo "  t_end:          1y"
 echo "  vs:             7d"
@@ -179,7 +179,7 @@ EOF
 echo ""
 
 # Run simulation with timing
-# Always launch 1 MPI rank per node (4 total) + 12 OpenMP threads per rank.
+# Always launch 1 MPI rank per node (4 total) + 32 OpenMP threads per rank.
 START_TIME=$(date +%s)
 srun --export=ALL --exclusive \
     --nodes 4 \
