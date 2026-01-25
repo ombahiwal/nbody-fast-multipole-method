@@ -7,7 +7,7 @@ set -o pipefail
 
 if [[ "$1" == "-h" || "$1" == "--help" ]]; then
     echo "Usage: benchmark/benchmark_compare_methods.sh [file] [dt] [t_end] [vs] [theta] [fmm_order] [fmm_leaf] [fmm_depth]"
-    echo "Defaults: file=data/scenario2_300000.csv dt=1h t_end=1d vs=1d theta=1.05 fmm_order=4 fmm_leaf=100 fmm_depth=-1"
+    echo "Defaults: file=data/scenario2_300000.csv dt=1h t_end=1d vs=1d theta=1.05 fmm_order=3 fmm_leaf=100 fmm_depth=-1"
     exit 0
 fi
 
@@ -36,7 +36,7 @@ dt=${2:-"1h"}
 t_end=${3:-"1d"}
 vs=${4:-"1d"}
 theta=${5:-"1.05"}
-fmm_order=${6:-"4"}
+fmm_order=${6:-"3"}
 fmm_leaf=${7:-"100"}
 fmm_depth=${8:-"-1"}
 

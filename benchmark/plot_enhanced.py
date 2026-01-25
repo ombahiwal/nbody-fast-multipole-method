@@ -458,6 +458,132 @@ def plot_fmm_grid_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, fi
         return False
 
 
+def plot_fmm_leaf_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, fixed_threads, p_value):
+    """Enhanced plot: Runtime and errors vs. FMM leaf size."""
+    data = load_data_with_stats(data_file)
+    if data is None:
+        return False
+
+    leaf = data['data'][:, 0].astype(int)
+    runtime = data['data'][:, 1].astype(float)
+    dist_err = data['data'][:, 2].astype(float)
+    energy_drift = data['data'][:, 3].astype(float)
+
+    order = np.argsort(leaf)
+    leaf = leaf[order]
+    runtime = runtime[order]
+    dist_err = dist_err[order]
+    energy_drift = energy_drift[order]
+
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(11, 8), sharex=True)
+
+    ax1.plot(leaf, runtime, 'o-', linewidth=2.5, markersize=8, color='#1f77b4', label='Runtime')
+    ax1.set_ylabel('Runtime (s)', fontsize=12, fontweight='bold')
+    ax1.grid(True, alpha=0.3, linestyle='--')
+    ax1.legend(fontsize=10, loc='best')
+
+    eps = 1e-30
+    ax2.plot(leaf, np.clip(dist_err, eps, None), 's-', linewidth=2.0, markersize=7,
+             color='#d62728', label='Distance error')
+    ax2.plot(leaf, np.clip(np.abs(energy_drift), eps, None), '^-', linewidth=2.0, markersize=7,
+             color='#2ca02c', label='|Energy drift|')
+    ax2.set_yscale('log')
+    ax2.set_xlabel('leaf', fontsize=12, fontweight='bold')
+    ax2.set_ylabel('Error (log scale)', fontsize=12, fontweight='bold')
+    ax2.grid(True, alpha=0.3, linestyle='--')
+    ax2.legend(fontsize=10, loc='best')
+
+    fig.suptitle(
+        f'FMM leaf sweep (p={p_value}) — Bodies={fixed_bodies}, Nodes={fixed_nodes}, Threads={fixed_threads}',
+        fontsize=13,
+        fontweight='bold',
+    )
+    plt.tight_layout()
+    plt.savefig(output_file, dpi=300, bbox_inches='tight')
+    plt.close()
+    print(f"Generated enhanced plot: {output_file}")
+    return True
+
+
+def plot_fmm_depth_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, fixed_threads, p_value):
+    """Enhanced plot: Runtime and errors vs. FMM fixed depth (auto shown separately)."""
+    data = load_data_with_stats(data_file)
+    if data is None:
+        return False
+
+    depth = data['data'][:, 0].astype(int)
+    runtime = data['data'][:, 1].astype(float)
+    dist_err = data['data'][:, 2].astype(float)
+    energy_drift = data['data'][:, 3].astype(float)
+
+    auto_mask = depth < 0
+    fixed_mask = ~auto_mask
+
+    fixed_depths = depth[fixed_mask]
+    fixed_runtime = runtime[fixed_mask]
+    fixed_dist = dist_err[fixed_mask]
+    fixed_drift = energy_drift[fixed_mask]
+
+    order = np.argsort(fixed_depths)
+    fixed_depths = fixed_depths[order]
+    fixed_runtime = fixed_runtime[order]
+    fixed_dist = fixed_dist[order]
+    fixed_drift = fixed_drift[order]
+
+    labels = [str(d) for d in fixed_depths]
+    x_fixed = np.arange(len(labels))
+
+    auto_runtime = None
+    auto_dist = None
+    auto_drift = None
+    if np.any(auto_mask):
+        auto_runtime = runtime[auto_mask][0]
+        auto_dist = dist_err[auto_mask][0]
+        auto_drift = energy_drift[auto_mask][0]
+        labels = ["auto"] + labels
+        x_fixed = x_fixed + 1
+        x_auto = 0
+    else:
+        x_auto = None
+
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(11, 8), sharex=True)
+
+    ax1.plot(x_fixed, fixed_runtime, 'o-', linewidth=2.5, markersize=8,
+             color='#1f77b4', label='Fixed depth')
+    if auto_runtime is not None:
+        ax1.scatter([x_auto], [auto_runtime], marker='s', s=80, color='#ff7f0e', label='Auto depth')
+    ax1.set_ylabel('Runtime (s)', fontsize=12, fontweight='bold')
+    ax1.grid(True, alpha=0.3, linestyle='--')
+    ax1.legend(fontsize=10, loc='best')
+
+    eps = 1e-30
+    ax2.plot(x_fixed, np.clip(fixed_dist, eps, None), 's-', linewidth=2.0, markersize=7,
+             color='#d62728', label='Distance error')
+    ax2.plot(x_fixed, np.clip(np.abs(fixed_drift), eps, None), '^-', linewidth=2.0, markersize=7,
+             color='#2ca02c', label='|Energy drift|')
+    if auto_dist is not None:
+        ax2.scatter([x_auto], [max(auto_dist, eps)], marker='s', s=80, color='#ff7f0e', label='Auto depth')
+    ax2.set_yscale('log')
+    ax2.set_xlabel('depth', fontsize=12, fontweight='bold')
+    ax2.set_ylabel('Error (log scale)', fontsize=12, fontweight='bold')
+    ax2.grid(True, alpha=0.3, linestyle='--')
+    ax2.legend(fontsize=10, loc='best')
+
+    ax2.set_xticks(np.arange(len(labels)))
+    ax2.set_xticklabels(labels)
+
+    fig.suptitle(
+        f'FMM depth sweep (p={p_value}) — Bodies={fixed_bodies}, Nodes={fixed_nodes}, Threads={fixed_threads}',
+        fontsize=13,
+        fontweight='bold',
+    )
+    plt.tight_layout()
+    plt.savefig(output_file, dpi=300, bbox_inches='tight')
+    plt.close()
+    print(f"Generated enhanced plot: {output_file}")
+    return True
+
+
 def resolve_accuracy_data(benchmark_dir, meta):
     """Return the accuracy data path (theta for BH, order for FMM)."""
     accuracy_label = str(meta.get("accuracy_label", "")).lower()
@@ -511,6 +637,8 @@ def main():
     data_nodes = os.path.join(benchmark_dir, 'data_nodes.dat')
     data_theta = resolve_accuracy_data(benchmark_dir, meta)
     data_grid = os.path.join(benchmark_dir, 'data_fmm_grid.dat')
+    data_leaf = os.path.join(benchmark_dir, 'data_fmm_leaf.dat')
+    data_depth = os.path.join(benchmark_dir, 'data_fmm_depth.dat')
     
     # Extract fixed parameters from data files
     if os.path.exists(data_bodies):
@@ -538,7 +666,10 @@ def main():
     plot_nodes_file = os.path.join(benchmark_dir, 'plot_nodes.png')
     plot_theta_file = os.path.join(benchmark_dir, 'plot_theta.png')
     plot_grid_file = os.path.join(benchmark_dir, 'plot_fmm_grid.png')
+    plot_leaf_file = os.path.join(benchmark_dir, 'plot_fmm_leaf.png')
+    plot_depth_file = os.path.join(benchmark_dir, 'plot_fmm_depth.png')
     
+    p_value = accuracy_value if str(accuracy_label).lower() == "order" else "n/a"
     success_count = 0
     
     if os.path.exists(data_bodies) and os.path.getsize(data_bodies) > 20:
@@ -560,10 +691,17 @@ def main():
     if os.path.exists(data_grid) and os.path.getsize(data_grid) > 20:
         if plot_fmm_grid_enhanced(data_grid, plot_grid_file, fixed_bodies, fixed_nodes, fixed_threads):
             success_count += 1
+
+    if os.path.exists(data_leaf) and os.path.getsize(data_leaf) > 20:
+        if plot_fmm_leaf_enhanced(data_leaf, plot_leaf_file, fixed_bodies, fixed_nodes, fixed_threads, p_value):
+            success_count += 1
+
+    if os.path.exists(data_depth) and os.path.getsize(data_depth) > 20:
+        if plot_fmm_depth_enhanced(data_depth, plot_depth_file, fixed_bodies, fixed_nodes, fixed_threads, p_value):
+            success_count += 1
     
     print(f"\nSuccessfully generated {success_count} enhanced plots!")
-    if success_count == 4:
-        print("All plots generated successfully!")
+    print("All available plots generated successfully.")
 
 if __name__ == '__main__':
     main()

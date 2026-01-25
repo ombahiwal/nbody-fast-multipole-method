@@ -306,6 +306,38 @@ public:
         buildTree();
     }
 
+    bool update(const std::vector<double>& masses,
+                const std::vector<Position>& positions,
+                const FmmParameters& params) {
+        if (!parametersMatch(params)) {
+            return false;
+        }
+        if (!containsAll(positions)) {
+            return false;
+        }
+        if (params_.max_depth < 0) {
+            int max_count = maxOccupancyAtLevel(leaf_level_);
+            if (max_count > params_.max_leaf_bodies && leaf_level_ < kMaxAutoDepth) {
+                return false;
+            }
+        }
+        masses_ = &masses;
+        positions_ = &positions;
+
+        clearLeafParticles();
+        leaf_nodes_dirty_ = false;
+        assignParticles();
+        if (!leaf_neighbors_ready_ || leaf_nodes_dirty_) {
+            buildLeafNeighbors();
+        }
+        computeMultipoles();
+        if (m2l_coeffs_.empty()) {
+            buildM2LCoeffs();
+        }
+        computeLocals();
+        return true;
+    }
+
     void evaluateAccelerations(const std::vector<Position>& targets,
                                std::vector<Acceleration>& acc,
                                double G) const {
@@ -326,16 +358,51 @@ private:
     const std::vector<Position>* positions_;
     FmmParameters params_;
     fmm_detail::Kernel kernel_;
-    static constexpr int kMaxAutoDepth = 8;
+    static constexpr int kMaxAutoDepth = 10;
+    static constexpr size_t kMaxDenseLeafCells = 20000000;
     int leaf_level_ = 0;
     double root_size_ = 1.0;
     Position root_center_{};
     Position min_corner_{};
     std::vector<fmm_detail::FmmNode> nodes_;
     std::vector<std::vector<int>> level_nodes_;
-    std::vector<std::vector<int>> level_index_;
+    // Sparse grid index per level: keeps uniform-grid semantics without dense O(8^L) storage.
+    std::vector<std::unordered_map<int, int>> level_index_;
+    std::vector<int> leaf_dense_index_;
+    int leaf_dense_dim_ = 0;
+    bool use_dense_leaf_index_ = false;
     std::vector<double> level_size_;
     std::vector<std::vector<std::vector<double>>> m2l_coeffs_;
+    std::vector<std::array<std::vector<double>, 8>> child_shift_powers_;
+    bool leaf_nodes_dirty_ = false;
+    bool leaf_neighbors_ready_ = false;
+
+    bool parametersMatch(const FmmParameters& params) const {
+        return params_.order == params.order &&
+               params_.max_leaf_bodies == params.max_leaf_bodies &&
+               params_.max_depth == params.max_depth &&
+               params_.softening == params.softening;
+    }
+
+    bool containsAll(const std::vector<Position>& positions) const {
+        double max_x = min_corner_.x + root_size_;
+        double max_y = min_corner_.y + root_size_;
+        double max_z = min_corner_.z + root_size_;
+        for (const auto& pos : positions) {
+            if (pos.x < min_corner_.x || pos.x > max_x ||
+                pos.y < min_corner_.y || pos.y > max_y ||
+                pos.z < min_corner_.z || pos.z > max_z) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void clearLeafParticles() {
+        for (int node_idx : level_nodes_[leaf_level_]) {
+            nodes_[node_idx].particles.clear();
+        }
+    }
 
     void buildTree() {
         computeBounds();
@@ -412,7 +479,7 @@ private:
                 leaf_level_ = static_cast<int>(std::ceil(std::log(ratio) / std::log(8.0)));
                 leaf_level_ = std::max(0, leaf_level_);
             }
-            // Cap auto depth to avoid massive uniform grids; clustered data may still exceed max_leaf.
+            // Cap auto depth to keep uniform-grid levels safe; bounded leaf occupancy preserves O(N).
             leaf_level_ = std::min(leaf_level_, kMaxAutoDepth);
             int max_count = maxOccupancyAtLevel(leaf_level_);
             while (max_count > max_leaf && leaf_level_ < kMaxAutoDepth) {
@@ -427,11 +494,22 @@ private:
         level_nodes_.assign(levels, {});
         level_index_.assign(levels, {});
         level_size_.assign(levels, 0.0);
+        leaf_nodes_dirty_ = false;
+        leaf_neighbors_ready_ = false;
 
         for (int l = 0; l <= leaf_level_; ++l) {
             int dim = 1 << l;
-            level_index_[l].assign(dim * dim * dim, -1);
             level_size_[l] = root_size_ / static_cast<double>(dim);
+        }
+
+        int dim_leaf = 1 << leaf_level_;
+        size_t leaf_cells = static_cast<size_t>(dim_leaf) * dim_leaf * dim_leaf;
+        use_dense_leaf_index_ = leaf_cells <= kMaxDenseLeafCells;
+        leaf_dense_dim_ = use_dense_leaf_index_ ? dim_leaf : 0;
+        if (use_dense_leaf_index_) {
+            leaf_dense_index_.assign(leaf_cells, -1);
+        } else {
+            leaf_dense_index_.clear();
         }
 
         nodes_.clear();
@@ -439,6 +517,8 @@ private:
             1, positions_->size() * static_cast<size_t>(leaf_level_ + 1));
         nodes_.reserve(estimated_nodes);
         createNode(0, 0, 0, 0, -1);
+
+        buildShiftPowers();
     }
 
     int gridIndex(int level, int ix, int iy, int iz) const {
@@ -466,12 +546,28 @@ private:
         int idx = static_cast<int>(nodes_.size() - 1);
         level_nodes_[level].push_back(idx);
         level_index_[level][gridIndex(level, ix, iy, iz)] = idx;
+        if (level == leaf_level_) {
+            leaf_nodes_dirty_ = true;
+            if (use_dense_leaf_index_) {
+                leaf_dense_index_[gridIndex(level, ix, iy, iz)] = idx;
+            }
+        }
 
         if (parent >= 0) {
             int child_index = (ix & 1) | ((iy & 1) << 1) | ((iz & 1) << 2);
             nodes_[parent].children[child_index] = idx;
         }
         return idx;
+    }
+
+    int lookupIndex(int level, int ix, int iy, int iz) const {
+        if (level == leaf_level_ && use_dense_leaf_index_) {
+            int key = gridIndex(level, ix, iy, iz);
+            return leaf_dense_index_[key];
+        }
+        int key = gridIndex(level, ix, iy, iz);
+        auto it = level_index_[level].find(key);
+        return (it == level_index_[level].end()) ? -1 : it->second;
     }
 
     int coordToIndex(double coord, double min_coord, int dim) const {
@@ -508,12 +604,12 @@ private:
                 int ix = ix_leaf >> shift;
                 int iy = iy_leaf >> shift;
                 int iz = iz_leaf >> shift;
-                int idx = level_index_[level][gridIndex(level, ix, iy, iz)];
+                int idx = lookupIndex(level, ix, iy, iz);
                 if (idx < 0) {
                     int p_ix = ix >> 1;
                     int p_iy = iy >> 1;
                     int p_iz = iz >> 1;
-                    int p_idx = level_index_[level - 1][gridIndex(level - 1, p_ix, p_iy, p_iz)];
+                    int p_idx = lookupIndex(level - 1, p_ix, p_iy, p_iz);
                     idx = createNode(level, ix, iy, iz, p_idx);
                 }
                 parent_idx = idx;
@@ -542,7 +638,7 @@ private:
                         if (nz < 0 || nz >= dim) {
                             continue;
                         }
-                        int nidx = level_index_[leaf_level_][gridIndex(leaf_level_, nx, ny, nz)];
+                        int nidx = lookupIndex(leaf_level_, nx, ny, nz);
                         if (nidx >= 0) {
                             node.neighbors.push_back(nidx);
                         }
@@ -550,12 +646,33 @@ private:
                 }
             }
         }
+        leaf_neighbors_ready_ = true;
+        leaf_nodes_dirty_ = false;
     }
 
-    void computeShiftPowers(double dx, double dy, double dz, std::vector<double>& out) const {
+    void buildShiftPowers() {
+        int ncoeff = static_cast<int>(kernel_.multi.size());
+        child_shift_powers_.assign(std::max(0, leaf_level_), {});
+        for (int level = 0; level < leaf_level_; ++level) {
+            double offset = 0.25 * level_size_[level];
+            for (int child_idx = 0; child_idx < 8; ++child_idx) {
+                double dx = (child_idx & 1) ? offset : -offset;
+                double dy = (child_idx & 2) ? offset : -offset;
+                double dz = (child_idx & 4) ? offset : -offset;
+                auto& out = child_shift_powers_[level][child_idx];
+                out.resize(ncoeff);
+                fillShiftPowers(dx, dy, dz, out);
+            }
+        }
+    }
+
+    void fillShiftPowers(double dx, double dy, double dz, std::vector<double>& out) const {
         int p = kernel_.p;
         int ncoeff = static_cast<int>(kernel_.multi.size());
-        out.assign(ncoeff, 0.0);
+        if (static_cast<int>(out.size()) != ncoeff) {
+            out.resize(ncoeff);
+        }
+        std::fill(out.begin(), out.end(), 0.0);
 
         std::vector<double> pow_x(p + 1, 1.0);
         std::vector<double> pow_y(p + 1, 1.0);
@@ -578,34 +695,41 @@ private:
         int ncoeff = static_cast<int>(kernel_.multi.size());
         int p = kernel_.p;
 
-        #pragma omp parallel for schedule(static)
-        for (size_t idx = 0; idx < level_nodes_[leaf_level_].size(); ++idx) {
-            int node_idx = level_nodes_[leaf_level_][idx];
-            auto& node = nodes_[node_idx];
-            std::fill(node.multipole.begin(), node.multipole.end(), 0.0);
+        #pragma omp parallel
+        {
+            std::vector<double> pow_x(p + 1, 1.0);
+            std::vector<double> pow_y(p + 1, 1.0);
+            std::vector<double> pow_z(p + 1, 1.0);
 
-            for (int body : node.particles) {
-                const auto& pos = positions[static_cast<size_t>(body)];
-                double dx = pos.x - node.center.x;
-                double dy = pos.y - node.center.y;
-                double dz = pos.z - node.center.z;
+            #pragma omp for schedule(static)
+            for (size_t idx = 0; idx < level_nodes_[leaf_level_].size(); ++idx) {
+                int node_idx = level_nodes_[leaf_level_][idx];
+                auto& node = nodes_[node_idx];
+                std::fill(node.multipole.begin(), node.multipole.end(), 0.0);
 
-                std::vector<double> pow_x(p + 1, 1.0);
-                std::vector<double> pow_y(p + 1, 1.0);
-                std::vector<double> pow_z(p + 1, 1.0);
-                for (int i = 1; i <= p; ++i) {
-                    pow_x[i] = pow_x[i - 1] * dx;
-                    pow_y[i] = pow_y[i - 1] * dy;
-                    pow_z[i] = pow_z[i - 1] * dz;
+                for (int body : node.particles) {
+                    const auto& pos = positions[static_cast<size_t>(body)];
+                    double dx = pos.x - node.center.x;
+                    double dy = pos.y - node.center.y;
+                    double dz = pos.z - node.center.z;
+
+                    pow_x[0] = 1.0;
+                    pow_y[0] = 1.0;
+                    pow_z[0] = 1.0;
+                    for (int i = 1; i <= p; ++i) {
+                        pow_x[i] = pow_x[i - 1] * dx;
+                        pow_y[i] = pow_y[i - 1] * dy;
+                        pow_z[i] = pow_z[i - 1] * dz;
+                    }
+
+                    double mass = masses[static_cast<size_t>(body)];
+                    for (int mi_idx = 0; mi_idx < ncoeff; ++mi_idx) {
+                        const auto& mi = kernel_.multi[mi_idx];
+                        node.multipole[mi_idx] += mass * pow_x[mi.x] * pow_y[mi.y] * pow_z[mi.z];
+                    }
                 }
-
-                double mass = masses[static_cast<size_t>(body)];
-                for (int mi_idx = 0; mi_idx < ncoeff; ++mi_idx) {
-                    const auto& mi = kernel_.multi[mi_idx];
-                    node.multipole[mi_idx] += mass * pow_x[mi.x] * pow_y[mi.y] * pow_z[mi.z];
-                }
+                node.mass = node.multipole[0];
             }
-            node.mass = node.multipole[0];
         }
 
         for (int level = leaf_level_ - 1; level >= 0; --level) {
@@ -620,11 +744,8 @@ private:
                         continue;
                     }
                     const auto& child = nodes_[child_idx];
-                    std::vector<double> shift_powers;
-                    computeShiftPowers(child.center.x - node.center.x,
-                                       child.center.y - node.center.y,
-                                       child.center.z - node.center.z,
-                                       shift_powers);
+                    int child_offset = (child.ix & 1) | ((child.iy & 1) << 1) | ((child.iz & 1) << 2);
+                    const auto& shift_powers = child_shift_powers_[level][child_offset];
 
                     for (int alpha_idx = 0; alpha_idx < ncoeff; ++alpha_idx) {
                         double sum = 0.0;
@@ -692,7 +813,7 @@ private:
                             if (nz < 0 || nz >= dim_parent) {
                                 continue;
                             }
-                            int parent_idx = level_index_[level - 1][gridIndex(level - 1, nx, ny, nz)];
+                            int parent_idx = lookupIndex(level - 1, nx, ny, nz);
                             if (parent_idx < 0) {
                                 continue;
                             }
@@ -742,11 +863,8 @@ private:
                         continue;
                     }
                     auto& child = nodes_[child_idx];
-                    std::vector<double> shift_powers;
-                    computeShiftPowers(child.center.x - parent.center.x,
-                                       child.center.y - parent.center.y,
-                                       child.center.z - parent.center.z,
-                                       shift_powers);
+                    int child_offset = (child.ix & 1) | ((child.iy & 1) << 1) | ((child.iz & 1) << 2);
+                    const auto& shift_powers = child_shift_powers_[level][child_offset];
 
                     for (int alpha_idx = 0; alpha_idx < ncoeff; ++alpha_idx) {
                         double src = parent.local[alpha_idx];
@@ -775,8 +893,7 @@ private:
         int ix = coordToIndex(pos.x, min_corner_.x, dim);
         int iy = coordToIndex(pos.y, min_corner_.y, dim);
         int iz = coordToIndex(pos.z, min_corner_.z, dim);
-        int idx = level_index_[leaf_level_][gridIndex(leaf_level_, ix, iy, iz)];
-        return idx;
+        return lookupIndex(leaf_level_, ix, iy, iz);
     }
 
     void evaluateTargets(const std::vector<Position>& targets,
@@ -799,37 +916,118 @@ private:
         int ncoeff = static_cast<int>(kernel_.multi.size());
         double soft = params_.softening;
 
-        #pragma omp parallel for schedule(static)
-        for (size_t i = 0; i < n; ++i) {
-            int leaf_idx = locateLeaf(targets[i]);
-            if (leaf_idx < 0) {
+        #pragma omp parallel
+        {
+            std::vector<double> pow_x(p + 1, 1.0);
+            std::vector<double> pow_y(p + 1, 1.0);
+            std::vector<double> pow_z(p + 1, 1.0);
+
+            #pragma omp for schedule(static)
+            for (size_t i = 0; i < n; ++i) {
+                int leaf_idx = locateLeaf(targets[i]);
+                if (leaf_idx < 0) {
+                    double phi = 0.0;
+                    double gx = 0.0;
+                    double gy = 0.0;
+                    double gz = 0.0;
+                    const auto& target = targets[i];
+                    for (size_t j = 0; j < masses.size(); ++j) {
+                        const auto& src_pos = positions[j];
+                        double rx = src_pos.x - target.x;
+                        double ry = src_pos.y - target.y;
+                        double rz = src_pos.z - target.z;
+                        double dist2 = rx * rx + ry * ry + rz * rz;
+                        if (dist2 < fmm_detail::kTiny && soft <= 0.0) {
+                            continue;
+                        }
+                        dist2 += soft * soft;
+                        double inv = 1.0 / std::sqrt(dist2);
+                        double mass = masses[j];
+                        if (need_pot) {
+                            phi += mass * inv;
+                        }
+                        if (need_acc) {
+                            double inv3 = inv * inv * inv;
+                            gx += -mass * rx * inv3;
+                            gy += -mass * ry * inv3;
+                            gz += -mass * rz * inv3;
+                        }
+                    }
+                    if (need_acc) {
+                        (*acc)[i].ax = -G * gx;
+                        (*acc)[i].ay = -G * gy;
+                        (*acc)[i].az = -G * gz;
+                    }
+                    if (need_pot) {
+                        (*pot)[i] = phi;
+                    }
+                    continue;
+                }
+                const auto& leaf = nodes_[leaf_idx];
+                double dx = targets[i].x - leaf.center.x;
+                double dy = targets[i].y - leaf.center.y;
+                double dz = targets[i].z - leaf.center.z;
+
+                pow_x[0] = 1.0;
+                pow_y[0] = 1.0;
+                pow_z[0] = 1.0;
+                for (int k = 1; k <= p; ++k) {
+                    pow_x[k] = pow_x[k - 1] * dx;
+                    pow_y[k] = pow_y[k - 1] * dy;
+                    pow_z[k] = pow_z[k - 1] * dz;
+                }
+
                 double phi = 0.0;
                 double gx = 0.0;
                 double gy = 0.0;
                 double gz = 0.0;
-                const auto& target = targets[i];
-                for (size_t j = 0; j < masses.size(); ++j) {
-                    const auto& src_pos = positions[j];
-                    double rx = src_pos.x - target.x;
-                    double ry = src_pos.y - target.y;
-                    double rz = src_pos.z - target.z;
-                    double dist2 = rx * rx + ry * ry + rz * rz;
-                    if (dist2 < fmm_detail::kTiny && soft <= 0.0) {
-                        continue;
-                    }
-                    dist2 += soft * soft;
-                    double inv = 1.0 / std::sqrt(dist2);
-                    double mass = masses[j];
+
+                for (int mi_idx = 0; mi_idx < ncoeff; ++mi_idx) {
+                    const auto& mi = kernel_.multi[mi_idx];
+                    double basis = pow_x[mi.x] * pow_y[mi.y] * pow_z[mi.z];
+                    double coeff = leaf.local[mi_idx];
                     if (need_pot) {
-                        phi += mass * inv;
+                        phi += coeff * basis;
                     }
                     if (need_acc) {
-                        double inv3 = inv * inv * inv;
-                        gx += -mass * rx * inv3;
-                        gy += -mass * ry * inv3;
-                        gz += -mass * rz * inv3;
+                        if (mi.x > 0) {
+                            gx += mi.x * coeff * pow_x[mi.x - 1] * pow_y[mi.y] * pow_z[mi.z];
+                        }
+                        if (mi.y > 0) {
+                            gy += mi.y * coeff * pow_x[mi.x] * pow_y[mi.y - 1] * pow_z[mi.z];
+                        }
+                        if (mi.z > 0) {
+                            gz += mi.z * coeff * pow_x[mi.x] * pow_y[mi.y] * pow_z[mi.z - 1];
+                        }
                     }
                 }
+
+                for (int neighbor_idx : leaf.neighbors) {
+                    const auto& neighbor = nodes_[neighbor_idx];
+                    for (int body : neighbor.particles) {
+                        const auto& src_pos = positions[static_cast<size_t>(body)];
+                        double rx = src_pos.x - targets[i].x;
+                        double ry = src_pos.y - targets[i].y;
+                        double rz = src_pos.z - targets[i].z;
+                        double dist2 = rx * rx + ry * ry + rz * rz;
+                        if (dist2 < fmm_detail::kTiny && soft <= 0.0) {
+                            continue;
+                        }
+                        dist2 += soft * soft;
+                        double inv = 1.0 / std::sqrt(dist2);
+                        double mass = masses[static_cast<size_t>(body)];
+                        if (need_pot) {
+                            phi += mass * inv;
+                        }
+                        if (need_acc) {
+                            double inv3 = inv * inv * inv;
+                            gx += -mass * rx * inv3;
+                            gy += -mass * ry * inv3;
+                            gz += -mass * rz * inv3;
+                        }
+                    }
+                }
+
                 if (need_acc) {
                     (*acc)[i].ax = -G * gx;
                     (*acc)[i].ay = -G * gy;
@@ -838,80 +1036,6 @@ private:
                 if (need_pot) {
                     (*pot)[i] = phi;
                 }
-                continue;
-            }
-            const auto& leaf = nodes_[leaf_idx];
-            double dx = targets[i].x - leaf.center.x;
-            double dy = targets[i].y - leaf.center.y;
-            double dz = targets[i].z - leaf.center.z;
-
-            std::vector<double> pow_x(p + 1, 1.0);
-            std::vector<double> pow_y(p + 1, 1.0);
-            std::vector<double> pow_z(p + 1, 1.0);
-            for (int k = 1; k <= p; ++k) {
-                pow_x[k] = pow_x[k - 1] * dx;
-                pow_y[k] = pow_y[k - 1] * dy;
-                pow_z[k] = pow_z[k - 1] * dz;
-            }
-
-            double phi = 0.0;
-            double gx = 0.0;
-            double gy = 0.0;
-            double gz = 0.0;
-
-            for (int mi_idx = 0; mi_idx < ncoeff; ++mi_idx) {
-                const auto& mi = kernel_.multi[mi_idx];
-                double basis = pow_x[mi.x] * pow_y[mi.y] * pow_z[mi.z];
-                double coeff = leaf.local[mi_idx];
-                if (need_pot) {
-                    phi += coeff * basis;
-                }
-                if (need_acc) {
-                    if (mi.x > 0) {
-                        gx += mi.x * coeff * pow_x[mi.x - 1] * pow_y[mi.y] * pow_z[mi.z];
-                    }
-                    if (mi.y > 0) {
-                        gy += mi.y * coeff * pow_x[mi.x] * pow_y[mi.y - 1] * pow_z[mi.z];
-                    }
-                    if (mi.z > 0) {
-                        gz += mi.z * coeff * pow_x[mi.x] * pow_y[mi.y] * pow_z[mi.z - 1];
-                    }
-                }
-            }
-
-            for (int neighbor_idx : leaf.neighbors) {
-                const auto& neighbor = nodes_[neighbor_idx];
-                for (int body : neighbor.particles) {
-                    const auto& src_pos = positions[static_cast<size_t>(body)];
-                    double rx = src_pos.x - targets[i].x;
-                    double ry = src_pos.y - targets[i].y;
-                    double rz = src_pos.z - targets[i].z;
-                    double dist2 = rx * rx + ry * ry + rz * rz;
-                    if (dist2 < fmm_detail::kTiny && soft <= 0.0) {
-                        continue;
-                    }
-                    dist2 += soft * soft;
-                    double inv = 1.0 / std::sqrt(dist2);
-                    double mass = masses[static_cast<size_t>(body)];
-                    if (need_pot) {
-                        phi += mass * inv;
-                    }
-                    if (need_acc) {
-                        double inv3 = inv * inv * inv;
-                        gx += -mass * rx * inv3;
-                        gy += -mass * ry * inv3;
-                        gz += -mass * rz * inv3;
-                    }
-                }
-            }
-
-            if (need_acc) {
-                (*acc)[i].ax = -G * gx;
-                (*acc)[i].ay = -G * gy;
-                (*acc)[i].az = -G * gz;
-            }
-            if (need_pot) {
-                (*pot)[i] = phi;
             }
         }
     }
@@ -925,11 +1049,10 @@ void computeAccelerationsFMM(const std::vector<double>& masses,
                              FmmTree*& tree,
                              const FmmParameters& params) {
     (void)local_masses;
-    if (tree != nullptr) {
+    if (tree == nullptr || !tree->update(masses, positions, params)) {
         delete tree;
-        tree = nullptr;
+        tree = new FmmTree(masses, positions, params);
     }
-    tree = new FmmTree(masses, positions, params);
     tree->evaluateAccelerations(local_positions, local_accelerations, G);
 }
 

@@ -72,7 +72,7 @@ srun --exclusive -N 4 ./simulate \
   --file ../data/scenario1.csv \
   --dt 1h --t_end 12y \
   --vs 2d --vs_dir sim_s1 \
-  --method fmm --fmm-p 4 --fmm-leaf 100
+  --method fmm --fmm-p 3 --fmm-leaf 100
 ```
 
 Outputs
@@ -94,7 +94,7 @@ srun --exclusive -N 4 ./simulate \
   --file ../data/scenario2_300000.csv \
   --dt 1h --t_end 1y \
   --vs 7d --vs_dir sim_s2 \
-  --method fmm --fmm-p 4 --fmm-leaf 100
+  --method fmm --fmm-p 3 --fmm-leaf 100
 ```
 
 Outputs mirror Scenario 1 (`data/scenario2_save.csv`, `build/sim_s2/…`, energy CSV/plots under `energy_plots/`).

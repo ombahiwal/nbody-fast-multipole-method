@@ -7,7 +7,7 @@ set -o pipefail
 
 if [[ "$1" == "-h" || "$1" == "--help" ]]; then
     echo "Usage: benchmark/benchmark_fmm_only.sh [file] [dt] [t_end] [vs] [fmm_order] [fmm_leaf] [fmm_depth]"
-    echo "Defaults: file=data/scenario2_300000.csv dt=1h t_end=1d vs=1d fmm_order=4 fmm_leaf=100 fmm_depth=-1"
+    echo "Defaults: file=data/scenario2_300000.csv dt=1h t_end=1d vs=1d fmm_order=3 fmm_leaf=100 fmm_depth=-1"
     exit 0
 fi
 
@@ -35,7 +35,7 @@ file=${1:-"data/scenario2_300000.csv"}
 dt=${2:-"1h"}
 t_end=${3:-"1d"}
 vs=${4:-"1d"}
-fmm_order=${5:-"4"}
+fmm_order=${5:-"3"}
 fmm_leaf=${6:-"100"}
 fmm_depth=${7:-"-1"}
 

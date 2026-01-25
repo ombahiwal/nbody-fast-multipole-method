@@ -45,7 +45,7 @@ t_end=${3:-"1d"}
 vs=${4:-"1d"}
 theta=${5:-"1.05"}
 method=${6:-${METHOD:-"fmm"}}
-fmm_order=${7:-${FMM_ORDER:-"4"}}
+fmm_order=${7:-${FMM_ORDER:-"3"}}
 fmm_leaf=${8:-${FMM_LEAF:-"100"}}
 fmm_depth=${9:-${FMM_DEPTH:-"-1"}}
 

@@ -5,7 +5,7 @@
 #include "body.h"
 
 struct FmmParameters {
-    int order = 4;              // Expansion order (p)
+    int order = 3;              // Expansion order (p)
     int max_leaf_bodies = 100;  // Maximum bodies per leaf
     int max_depth = -1;         // Fixed depth override (-1 = auto)
     double softening = 1e-11;   // Softening parameter (AU)

@@ -153,7 +153,7 @@ echo "  t_end:          1y"
 echo "  vs:             7d"
 echo "  vs_dir:         sim_s2"
 echo "  method:         fmm"
-echo "  fmm_p:          4"
+echo "  fmm_p:          3"
 echo "  fmm_leaf:       100"
 echo ""
 
@@ -174,7 +174,7 @@ cat <<EOF
         --t_end 1y \
         --vs 7d \
         --vs_dir sim_s2 \
-        --method fmm --fmm-p 4 --fmm-leaf 100
+        --method fmm --fmm-p 3 --fmm-leaf 100
 EOF
 echo ""
 
@@ -192,7 +192,7 @@ srun --export=ALL --exclusive \
     --t_end 1y \
     --vs 7d \
     --vs_dir sim_s2 \
-    --method fmm --fmm-p 4 --fmm-leaf 100
+    --method fmm --fmm-p 3 --fmm-leaf 100
 EXIT_CODE=$?
 END_TIME=$(date +%s)
 ELAPSED=$((END_TIME - START_TIME))
