@@ -34,6 +34,30 @@ Acceleration directAcceleration(const std::vector<double>& masses,
     return acc;
 }
 
+Acceleration directAccelerationAt(const std::vector<double>& masses,
+                                  const std::vector<Position>& positions,
+                                  const Position& target,
+                                  double G,
+                                  double softening) {
+    Acceleration acc{0.0, 0.0, 0.0};
+    for (size_t j = 0; j < masses.size(); ++j) {
+        double dx = positions[j].x - target.x;
+        double dy = positions[j].y - target.y;
+        double dz = positions[j].z - target.z;
+        double dist2 = dx * dx + dy * dy + dz * dz + softening * softening;
+        if (dist2 <= 0.0) {
+            continue;
+        }
+        double inv = 1.0 / std::sqrt(dist2);
+        double inv3 = inv * inv * inv;
+        double m = masses[j];
+        acc.ax += G * m * dx * inv3;
+        acc.ay += G * m * dy * inv3;
+        acc.az += G * m * dz * inv3;
+    }
+    return acc;
+}
+
 double directPotential(const std::vector<double>& masses,
                        const std::vector<Position>& positions,
                        const Position& target,
@@ -204,6 +228,52 @@ TEST(FMMTest, DeeperTreeFarFieldIsReasonable) {
 
     EXPECT_LT(mean_rel, 0.3);
     EXPECT_LT(rel_max, 2.0);
+
+    destroyFmmTree(tree);
+}
+
+TEST(FMMTest, AdaptiveFarFieldTargetsMatchDirect) {
+    const int n = 128;
+    const double G = 1.0;
+
+    std::mt19937 rng(321);
+    std::uniform_real_distribution<double> tight(-0.1, 0.1);
+    std::uniform_real_distribution<double> mass_dist(0.5, 2.0);
+
+    std::vector<double> masses(static_cast<size_t>(n));
+    std::vector<Position> positions(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) {
+        masses[static_cast<size_t>(i)] = mass_dist(rng);
+        positions[static_cast<size_t>(i)] = Position{tight(rng), tight(rng), tight(rng)};
+    }
+
+    std::vector<Position> targets = {
+        {2.0, 2.0, 2.0},
+        {-2.0, -1.5, 2.5},
+        {3.0, -2.0, -1.0},
+    };
+
+    FmmParameters params;
+    params.order = 4;
+    params.max_leaf_bodies = 4;
+    params.max_depth = -1;
+    params.softening = 1e-3;
+    params.adaptive = true;
+
+    std::vector<Acceleration> a_fmm(targets.size());
+    FmmTree* tree = nullptr;
+    computeAccelerationsFMM(masses, positions, masses, targets, a_fmm, G, tree, params);
+
+    const double tol = 1e-3;
+    for (size_t i = 0; i < targets.size(); ++i) {
+        Acceleration ref = directAccelerationAt(masses, positions, targets[i], G, params.softening);
+        double dx = a_fmm[i].ax - ref.ax;
+        double dy = a_fmm[i].ay - ref.ay;
+        double dz = a_fmm[i].az - ref.az;
+        double err = std::sqrt(dx * dx + dy * dy + dz * dz);
+        double ref_norm = std::sqrt(ref.ax * ref.ax + ref.ay * ref.ay + ref.az * ref.az);
+        EXPECT_LE(err, tol * (1.0 + ref_norm));
+    }
 
     destroyFmmTree(tree);
 }

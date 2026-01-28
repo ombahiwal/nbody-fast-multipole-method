@@ -798,7 +798,11 @@ private:
         leaf_dense_index_.clear();
         leaf_dense_dim_ = 0;
 
-        max_depth_limit_ = kMaxHardDepth;
+        if (params_.max_depth >= 0) {
+            max_depth_limit_ = std::min(params_.max_depth, kMaxHardDepth);
+        } else {
+            max_depth_limit_ = kMaxHardDepth;
+        }
 
         ensureLevelStorage(0);
         std::vector<int> root_particles;
@@ -1159,14 +1163,12 @@ private:
         }
     }
 
-    bool wellSeparated(const fmm_detail::FmmNode& a, const fmm_detail::FmmNode& b) const {
-        double dx = a.center.x - b.center.x;
-        double dy = a.center.y - b.center.y;
-        double dz = a.center.z - b.center.z;
-        double dist = std::sqrt(dx * dx + dy * dy + dz * dz);
-        double ra = 0.5 * std::sqrt(3.0) * a.size;
-        double rb = 0.5 * std::sqrt(3.0) * b.size;
-        return dist > (ra + rb);
+    bool boxesAdjacent(const fmm_detail::FmmNode& a, const fmm_detail::FmmNode& b) const {
+        double dx = std::abs(a.center.x - b.center.x);
+        double dy = std::abs(a.center.y - b.center.y);
+        double dz = std::abs(a.center.z - b.center.z);
+        double hx = 0.5 * (a.size + b.size);
+        return dx <= hx && dy <= hx && dz <= hx;
     }
 
     void buildLeafNeighborsAdaptive() {
@@ -1183,7 +1185,7 @@ private:
                 int src_idx = stack.back();
                 stack.pop_back();
                 const auto& src = nodes_[src_idx];
-                if (wellSeparated(nodes_[leaf_idx], src)) {
+                if (!boxesAdjacent(nodes_[leaf_idx], src)) {
                     continue;
                 }
                 if (isLeaf(src_idx)) {
@@ -1438,9 +1440,7 @@ private:
                                     for (const auto& term : kernel_.m2l_terms[beta_idx]) {
                                         sum += term.coeff * source.multipole[term.alpha] * coeffs[term.gamma];
                                     }
-                                    // Note: coeffs are built for d = (target - source) so the GR M2L
-                                    // contribution uses a negative sign with this convention.
-                                    target.local[beta_idx] -= sum;
+                                    target.local[beta_idx] += sum;
                                 }
                             }
                         }
@@ -1613,13 +1613,13 @@ private:
                     }
                     if (need_acc) {
                         if (mi.x > 0) {
-                            gx += mi.x * coeff * pow_x[mi.x - 1] * pow_y[mi.y] * pow_z[mi.z];
+                            gx -= mi.x * coeff * pow_x[mi.x - 1] * pow_y[mi.y] * pow_z[mi.z];
                         }
                         if (mi.y > 0) {
-                            gy += mi.y * coeff * pow_x[mi.x] * pow_y[mi.y - 1] * pow_z[mi.z];
+                            gy -= mi.y * coeff * pow_x[mi.x] * pow_y[mi.y - 1] * pow_z[mi.z];
                         }
                         if (mi.z > 0) {
-                            gz += mi.z * coeff * pow_x[mi.x] * pow_y[mi.y] * pow_z[mi.z - 1];
+                            gz -= mi.z * coeff * pow_x[mi.x] * pow_y[mi.y] * pow_z[mi.z - 1];
                         }
                     }
                 }

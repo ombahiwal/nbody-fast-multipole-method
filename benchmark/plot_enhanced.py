@@ -583,6 +583,56 @@ def plot_fmm_depth_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, f
     print(f"Generated enhanced plot: {output_file}")
     return True
 
+def plot_fmm_adaptive_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, fixed_threads, p_value, leaf_value):
+    """Runtime and error vs. adaptive flag (0=uniform, 1=adaptive)."""
+    data = load_data_with_stats(data_file)
+    if data is None:
+        return False
+
+    adaptive = data['data'][:, 0]
+    runtime = data['data'][:, 1]
+    dist_err = data['data'][:, 2]
+    energy = data['data'][:, 3]
+    rel_err = data['data'][:, 4]
+
+    order = np.argsort(adaptive)
+    adaptive = adaptive[order]
+    runtime = runtime[order]
+    dist_err = dist_err[order]
+    energy = energy[order]
+    rel_err = rel_err[order]
+
+    fig, ax1 = plt.subplots(figsize=(10, 6))
+    ax1.plot(adaptive, runtime, 'o-', linewidth=2.5, markersize=9, color='#1f77b4', label='Runtime')
+    ax1.set_xlabel('Adaptive (0=uniform, 1=adaptive)', fontsize=13, fontweight='bold')
+    ax1.set_ylabel('Simulation Time (s)', fontsize=13, fontweight='bold')
+    ax1.set_xticks([0, 1])
+    ax1.set_xticklabels(['uniform', 'adaptive'])
+    ax1.grid(True, linestyle='--', alpha=0.35)
+
+    ax2 = ax1.twinx()
+    ax2.plot(adaptive, dist_err, 's--', linewidth=2.0, markersize=7, color='#9467bd', label='Distance Error')
+    ax2.plot(adaptive, energy, 'd--', linewidth=2.0, markersize=7, color='#d62728', label='Energy Drift')
+    ax2.plot(adaptive, rel_err, '^-', linewidth=2.0, markersize=7, color='#2ca02c', label='Relative Energy Error')
+    ax2.set_ylabel('Distance / Energy / Relative Error', fontsize=12, fontweight='bold')
+
+    title = (
+        "Runtime and Error vs. Adaptive FMM\n"
+        f"(Bodies: {fixed_bodies}, Nodes: {fixed_nodes}, Threads: {fixed_threads}, "
+        f"p: {p_value}, leaf: {leaf_value})"
+    )
+    ax1.set_title(title, fontsize=13, fontweight='bold')
+
+    lines1, labels1 = ax1.get_legend_handles_labels()
+    lines2, labels2 = ax2.get_legend_handles_labels()
+    ax1.legend(lines1 + lines2, labels1 + labels2, loc='upper left', fontsize=9, framealpha=0.9)
+
+    plt.tight_layout()
+    plt.savefig(output_file, dpi=300, bbox_inches='tight')
+    plt.close()
+    print(f"Generated enhanced plot: {output_file}")
+    return True
+
 
 def resolve_accuracy_data(benchmark_dir, meta):
     """Return the accuracy data path (theta for BH, order for FMM)."""
@@ -639,6 +689,7 @@ def main():
     data_grid = os.path.join(benchmark_dir, 'data_fmm_grid.dat')
     data_leaf = os.path.join(benchmark_dir, 'data_fmm_leaf.dat')
     data_depth = os.path.join(benchmark_dir, 'data_fmm_depth.dat')
+    data_adaptive = os.path.join(benchmark_dir, 'data_fmm_adaptive.dat')
     
     # Extract fixed parameters from data files
     if os.path.exists(data_bodies):
@@ -668,6 +719,7 @@ def main():
     plot_grid_file = os.path.join(benchmark_dir, 'plot_fmm_grid.png')
     plot_leaf_file = os.path.join(benchmark_dir, 'plot_fmm_leaf.png')
     plot_depth_file = os.path.join(benchmark_dir, 'plot_fmm_depth.png')
+    plot_adaptive_file = os.path.join(benchmark_dir, 'plot_fmm_adaptive.png')
     
     p_value = accuracy_value if str(accuracy_label).lower() == "order" else "n/a"
     success_count = 0
@@ -698,6 +750,22 @@ def main():
 
     if os.path.exists(data_depth) and os.path.getsize(data_depth) > 20:
         if plot_fmm_depth_enhanced(data_depth, plot_depth_file, fixed_bodies, fixed_nodes, fixed_threads, p_value):
+            success_count += 1
+
+    if os.path.exists(data_adaptive) and os.path.getsize(data_adaptive) > 20:
+        if isinstance(meta, dict):
+            leaf_value = meta.get("fmm_leaf_adaptive", meta.get("fmm_leaf", "n/a"))
+        else:
+            leaf_value = "n/a"
+        if plot_fmm_adaptive_enhanced(
+            data_adaptive,
+            plot_adaptive_file,
+            fixed_bodies,
+            fixed_nodes,
+            fixed_threads,
+            p_value,
+            leaf_value,
+        ):
             success_count += 1
     
     print(f"\nSuccessfully generated {success_count} enhanced plots!")

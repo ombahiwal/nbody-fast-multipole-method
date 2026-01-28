@@ -965,7 +965,7 @@ int main(int argc, char* argv[]) {
         fmm_eval_positions.insert(fmm_eval_positions.end(), ghost_recv_positions.begin(), ghost_recv_positions.end());
 
         FmmParameters dist_params = fmm_params;
-        dist_params.max_depth = fmm_depth;
+        dist_params.max_depth = leaf_level;
         dist_params.use_fixed_root = true;
         dist_params.root_min = bounds.min_corner;
         dist_params.root_size = bounds.root_size;
