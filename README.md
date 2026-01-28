@@ -180,16 +180,16 @@ tests/ & third_party            # 13 GoogleTest suites
 
 The FMM in this project follows the classical Greengard–Rokhlin structure with Cartesian expansions:
 
-1. **Uniform octree build** – A cubic root box encloses all bodies; a fixed leaf level is chosen from `N/max_leaf` (or `--fmm-depth`). Nodes are created only where particles exist.
+1. **Uniform octree build (default)** – A cubic root box encloses all bodies; a leaf level is chosen automatically (or fixed via `--fmm-depth`). Adaptive splitting is available via `--fmm-adaptive`.
 2. **Upward pass (M2M)** – Leaf multipoles are accumulated from particle offsets, then shifted and summed to parents using binomial translation.
 3. **Interaction list (M2L)** – For each target box, the parent 3×3×3 neighborhood is scanned and the children of those parents outside the near zone (|dx|,|dy|,|dz| ≤ 1) form the classic GR interaction list.
 4. **Downward pass (L2L)** – Parent local expansions are translated to children.
-5. **Evaluation** – Far-field is evaluated from local expansions; near-field is computed directly from the 27 neighbor leaf boxes.
+5. **Evaluation** – Far-field is evaluated from local expansions; near-field is computed directly from neighbor leaves (adaptive).
 
 Notes:
 - Cartesian Taylor coefficients are used for multipole/local expansions; kernel series are precomputed per level for the M2L offsets.
 - Softening (ε = 1e‑11 AU) is applied in both FMM and direct kernels for consistency.
-- The implementation is uniform-tree (not adaptive) for clarity and adherence to the classic GR algorithm; this is correct but can be less efficient on highly non-uniform datasets.
+- The implementation is uniform by default; adaptive refinement is optional (`--fmm-adaptive`).
 
 ### Expected numerical differences
 
