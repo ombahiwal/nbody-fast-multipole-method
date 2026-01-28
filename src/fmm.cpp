@@ -445,7 +445,6 @@ public:
         if (level < 0 || level > leaf_level_) {
             return;
         }
-        int ncoeff = static_cast<int>(kernel_.multi.size());
         const auto& nodes = level_nodes_[level];
         for (int node_idx : nodes) {
             const auto& node = nodes_[node_idx];
