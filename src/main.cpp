@@ -25,6 +25,67 @@
 
 namespace fs = std::filesystem;
 
+namespace {
+void broadcastFmmData(FmmBroadcastData& data, int rank, MPI_Comm comm) {
+    int meta_int[2] = {0, 0};
+    if (rank == 0) {
+        meta_int[0] = data.order;
+        meta_int[1] = data.leaf_level;
+    }
+    MPI_Bcast(meta_int, 2, MPI_INT, 0, comm);
+    data.order = meta_int[0];
+    data.leaf_level = meta_int[1];
+
+    double meta_double[5] = {0.0, 0.0, 0.0, 0.0, 0.0};
+    if (rank == 0) {
+        meta_double[0] = data.root_size;
+        meta_double[1] = data.min_corner.x;
+        meta_double[2] = data.min_corner.y;
+        meta_double[3] = data.min_corner.z;
+        meta_double[4] = data.softening;
+    }
+    MPI_Bcast(meta_double, 5, MPI_DOUBLE, 0, comm);
+    data.root_size = meta_double[0];
+    data.min_corner = Position{meta_double[1], meta_double[2], meta_double[3]};
+    data.softening = meta_double[4];
+
+    int counts[4] = {0, 0, 0, 0};
+    if (rank == 0) {
+        counts[0] = static_cast<int>(data.leaf_ix.size());
+        counts[1] = static_cast<int>(data.leaf_local.size());
+        counts[2] = static_cast<int>(data.neighbors.size());
+        counts[3] = static_cast<int>(data.particles.size());
+    }
+    MPI_Bcast(counts, 4, MPI_INT, 0, comm);
+
+    const int leaf_count = counts[0];
+    if (rank != 0) {
+        data.leaf_ix.assign(leaf_count, 0);
+        data.leaf_iy.assign(leaf_count, 0);
+        data.leaf_iz.assign(leaf_count, 0);
+        data.leaf_center.assign(static_cast<size_t>(leaf_count) * 3u, 0.0);
+        data.leaf_local.assign(static_cast<size_t>(counts[1]), 0.0);
+        data.neighbor_offsets.assign(static_cast<size_t>(leaf_count) + 1u, 0);
+        data.neighbors.assign(static_cast<size_t>(counts[2]), 0);
+        data.particle_offsets.assign(static_cast<size_t>(leaf_count) + 1u, 0);
+        data.particles.assign(static_cast<size_t>(counts[3]), 0);
+    }
+
+    if (leaf_count == 0) {
+        return;
+    }
+
+    MPI_Bcast(data.leaf_ix.data(), leaf_count, MPI_INT, 0, comm);
+    MPI_Bcast(data.leaf_iy.data(), leaf_count, MPI_INT, 0, comm);
+    MPI_Bcast(data.leaf_iz.data(), leaf_count, MPI_INT, 0, comm);
+    MPI_Bcast(data.leaf_center.data(), leaf_count * 3, MPI_DOUBLE, 0, comm);
+    MPI_Bcast(data.leaf_local.data(), counts[1], MPI_DOUBLE, 0, comm);
+    MPI_Bcast(data.neighbor_offsets.data(), leaf_count + 1, MPI_INT, 0, comm);
+    MPI_Bcast(data.neighbors.data(), counts[2], MPI_INT, 0, comm);
+    MPI_Bcast(data.particle_offsets.data(), leaf_count + 1, MPI_INT, 0, comm);
+    MPI_Bcast(data.particles.data(), counts[3], MPI_INT, 0, comm);
+}
+}  // namespace
 
 int main(int argc, char* argv[]) {
     int provided;
@@ -78,6 +139,8 @@ int main(int argc, char* argv[]) {
     std::string t_end_str;
     std::string vs_str;
     int body_count = -1; // if not provided, use all bodies
+    bool write_pvd = true;
+    bool write_final_csv = true;
 
     try {
         // set up command-line options using cxxopts
@@ -97,6 +160,7 @@ int main(int argc, char* argv[]) {
             ("s,softening", "softening parameter", cxxopts::value<double>()->default_value("1e-11"))
             ("b,bodies", "number of bodies to simulate", cxxopts::value<int>()->default_value("-1"))
             ("log", "enable logging")
+            ("benchmark", "disable PVD/final CSV outputs (benchmark mode)")
             ("h,help", "show usage");
 
         // parse the command-line arguments
@@ -111,6 +175,10 @@ int main(int argc, char* argv[]) {
 
         // check if logging is enabled
         logging_enabled = result.count("log");
+        if (result.count("benchmark")) {
+            write_pvd = false;
+            write_final_csv = false;
+        }
 
         // Reference CSV options removed - not needed for simulation
 
@@ -236,6 +304,7 @@ int main(int argc, char* argv[]) {
     OctreeNode* octree_root = nullptr;
     OctreeNodePool* octree_pool = nullptr;
     FmmTree* fmm_tree = nullptr;
+    FmmBroadcastData fmm_bcast;
     FmmParameters fmm_params;
     fmm_params.order = fmm_order;
     fmm_params.max_leaf_bodies = fmm_leaf;
@@ -389,14 +458,40 @@ int main(int argc, char* argv[]) {
     int step = 0;        // simulation step counter
     int vs_counter = 0;  // visualization counter
 
-    // compute initial accelerations
     std::vector<Acceleration> local_accelerations(local_n);
+
+    auto compute_fmm_accelerations = [&]() {
+        if (size > 1) {
+            if (rank == 0) {
+                buildFmmBroadcastData(masses, positions, fmm_params, fmm_bcast);
+            }
+            broadcastFmmData(fmm_bcast, rank, MPI_COMM_WORLD);
+            evaluateFmmBroadcastAccelerations(fmm_bcast, masses, positions, local_positions,
+                                              local_accelerations, G);
+        } else {
+            computeAccelerationsFMM(masses, positions, local_masses, local_positions, local_accelerations,
+                                    G, fmm_tree, fmm_params);
+        }
+    };
+
+    auto compute_fmm_energies = [&](double& kinetic, double& potential, double& total, double& virial) {
+        if (size > 1) {
+            computeGlobalEnergiesParallelFMMBroadcast(fmm_bcast, masses, positions, local_positions,
+                                                      local_velocities, G, rank, size, displs,
+                                                      sendcounts, local_n, kinetic, potential, total, virial);
+        } else {
+            computeGlobalEnergiesParallelFMM(masses, positions, local_positions, local_velocities, G,
+                                             rank, size, displs, sendcounts, local_n,
+                                             kinetic, potential, total, virial, fmm_tree, fmm_params.softening);
+        }
+    };
+
+    // compute initial accelerations
     if (method == "bh") {
         computeAccelerations(masses, positions, local_masses, local_positions, local_accelerations,
                              G, theta, softening, octree_root, octree_pool);
     } else {
-        computeAccelerationsFMM(masses, positions, local_masses, local_positions, local_accelerations,
-                                G, fmm_tree, fmm_params);
+        compute_fmm_accelerations();
     }
 
     // Track initial energy for conservation check
@@ -407,10 +502,7 @@ int main(int argc, char* argv[]) {
                                     initial_kinetic, initial_potential, initial_total, initial_virial,
                                     octree_root, theta, softening);
     } else {
-        computeGlobalEnergiesParallelFMM(masses, positions, local_positions, local_velocities, G,
-                                         rank, size, displs, sendcounts, local_n,
-                                         initial_kinetic, initial_potential, initial_total, initial_virial,
-                                         fmm_tree);
+        compute_fmm_energies(initial_kinetic, initial_potential, initial_total, initial_virial);
     }
     if (rank == 0) {
         LOG(0, "Initial energy - KE: " << initial_kinetic << ", PE: " << initial_potential << ", Total: " << initial_total);
@@ -428,10 +520,7 @@ int main(int argc, char* argv[]) {
                                           kinetic_energy, potential_energy, total_energy, virial_equilibrium,
                                           octree_root, theta, softening);
         } else {
-            computeGlobalEnergiesParallelFMM(masses, positions, local_positions, local_velocities, G,
-                                             rank, size, displs, sendcounts, local_n,
-                                             kinetic_energy, potential_energy, total_energy, virial_equilibrium,
-                                             fmm_tree);
+            compute_fmm_energies(kinetic_energy, potential_energy, total_energy, virial_equilibrium);
         }
 
         int body_id_offset = displs[rank];
@@ -444,7 +533,9 @@ int main(int argc, char* argv[]) {
 
         MPI_Barrier(MPI_COMM_WORLD);
         if (rank == 0) {
-            updatePVDFile(pvdFilename, size, vs_counter, current_time, vs_dir);
+            if (write_pvd) {
+                updatePVDFile(pvdFilename, size, vs_counter, current_time, vs_dir);
+            }
             LOG(0, "saved state for visualization step " << vs_counter);
         }
         vs_counter++;
@@ -472,8 +563,7 @@ int main(int argc, char* argv[]) {
             computeAccelerations(masses, positions, local_masses, local_positions, local_accelerations,
                                  G, theta, softening, octree_root, octree_pool);
         } else {
-            computeAccelerationsFMM(masses, positions, local_masses, local_positions, local_accelerations,
-                                    G, fmm_tree, fmm_params);
+            compute_fmm_accelerations();
         }
 
         // update velocities by another half step using new accelerations
@@ -521,10 +611,7 @@ int main(int argc, char* argv[]) {
                                     final_kinetic, final_potential, final_total, final_virial,
                                     octree_root, theta, softening);
     } else {
-        computeGlobalEnergiesParallelFMM(masses, positions, local_positions, local_velocities, G,
-                                         rank, size, displs, sendcounts, local_n,
-                                         final_kinetic, final_potential, final_total, final_virial,
-                                         fmm_tree);
+        compute_fmm_energies(final_kinetic, final_potential, final_total, final_virial);
     }
     
     // Compute energy conservation error (relative energy drift)
@@ -571,8 +658,10 @@ int main(int argc, char* argv[]) {
         }
         
         std::string output_filename = (input_path.parent_path() / (scenario_name + "_save.csv")).string();
-        saveFinalStateCSV(output_filename, masses, positions, velocities, names);
-        LOG(0, "saved final state to " << output_filename);
+        if (write_final_csv) {
+            saveFinalStateCSV(output_filename, masses, positions, velocities, names);
+            LOG(0, "saved final state to " << output_filename);
+        }
         
         LOG(0, "Final energy - KE: " << final_kinetic << ", PE: " << final_potential << ", Total: " << final_total);
         LOG(0, "Energy drift: " << (energy_drift * 100.0) << "% (relative error)");

@@ -72,9 +72,11 @@ mkdir -p "$compare_dir"
 python3 "$PROJECT_ROOT/benchmark/plot_compare_methods.py" \
     --bh "$bh_dir" \
     --fmm "$fmm_dir" \
-    --out "$compare_dir/plot_compare_methods.png"
+    --out "$compare_dir/plot_compare_methods.png" \
+    --out-dir "$compare_dir"
 
 echo "Comparison complete."
 echo "BH dir:  $bh_dir"
 echo "FMM dir: $fmm_dir"
 echo "Plot:    $compare_dir/plot_compare_methods.png"
+echo "Separate plots: $compare_dir/compare_*.png"

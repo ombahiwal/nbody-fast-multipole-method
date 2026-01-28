@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iostream>
 #include <limits>
 #include <stdexcept>
 #include <unordered_map>
@@ -10,6 +11,7 @@
 
 #include <mpi.h>
 #include <omp.h>
+#include "logger.h"
 
 namespace fmm_detail {
 constexpr double kTiny = 1e-20;
@@ -353,12 +355,75 @@ public:
         return params_.softening;
     }
 
+    void exportLeafData(FmmBroadcastData& out) const {
+        int ncoeff = static_cast<int>(kernel_.multi.size());
+        const auto& leaf_nodes = level_nodes_[leaf_level_];
+        const int leaf_count = static_cast<int>(leaf_nodes.size());
+
+        out.order = params_.order;
+        out.leaf_level = leaf_level_;
+        out.root_size = root_size_;
+        out.min_corner = min_corner_;
+        out.softening = params_.softening;
+        out.leaf_ix.assign(leaf_count, 0);
+        out.leaf_iy.assign(leaf_count, 0);
+        out.leaf_iz.assign(leaf_count, 0);
+        out.leaf_center.assign(static_cast<size_t>(leaf_count) * 3u, 0.0);
+        out.leaf_local.assign(static_cast<size_t>(leaf_count) * static_cast<size_t>(ncoeff), 0.0);
+        out.neighbor_offsets.assign(static_cast<size_t>(leaf_count) + 1u, 0);
+        out.neighbors.clear();
+        out.particle_offsets.assign(static_cast<size_t>(leaf_count) + 1u, 0);
+        out.particles.clear();
+
+        std::vector<int> node_to_leaf(nodes_.size(), -1);
+        for (int i = 0; i < leaf_count; ++i) {
+            node_to_leaf[leaf_nodes[static_cast<size_t>(i)]] = i;
+        }
+
+        size_t neighbor_cursor = 0;
+        size_t particle_cursor = 0;
+        for (int i = 0; i < leaf_count; ++i) {
+            int node_idx = leaf_nodes[static_cast<size_t>(i)];
+            const auto& node = nodes_[node_idx];
+            out.leaf_ix[static_cast<size_t>(i)] = node.ix;
+            out.leaf_iy[static_cast<size_t>(i)] = node.iy;
+            out.leaf_iz[static_cast<size_t>(i)] = node.iz;
+            out.leaf_center[static_cast<size_t>(i) * 3u] = node.center.x;
+            out.leaf_center[static_cast<size_t>(i) * 3u + 1u] = node.center.y;
+            out.leaf_center[static_cast<size_t>(i) * 3u + 2u] = node.center.z;
+            for (int c = 0; c < ncoeff; ++c) {
+                out.leaf_local[static_cast<size_t>(i) * static_cast<size_t>(ncoeff) + static_cast<size_t>(c)]
+                    = node.local[static_cast<size_t>(c)];
+            }
+
+            out.neighbor_offsets[static_cast<size_t>(i)] = static_cast<int>(neighbor_cursor);
+            for (int neigh_idx : node.neighbors) {
+                int leaf_idx = (neigh_idx >= 0 && neigh_idx < static_cast<int>(node_to_leaf.size()))
+                    ? node_to_leaf[static_cast<size_t>(neigh_idx)]
+                    : -1;
+                if (leaf_idx >= 0) {
+                    out.neighbors.push_back(leaf_idx);
+                    ++neighbor_cursor;
+                }
+            }
+
+            out.particle_offsets[static_cast<size_t>(i)] = static_cast<int>(particle_cursor);
+            for (int body : node.particles) {
+                out.particles.push_back(body);
+                ++particle_cursor;
+            }
+        }
+        out.neighbor_offsets[static_cast<size_t>(leaf_count)] = static_cast<int>(neighbor_cursor);
+        out.particle_offsets[static_cast<size_t>(leaf_count)] = static_cast<int>(particle_cursor);
+    }
+
 private:
     const std::vector<double>* masses_;
     const std::vector<Position>* positions_;
     FmmParameters params_;
     fmm_detail::Kernel kernel_;
     static constexpr int kMaxAutoDepth = 10;
+    static constexpr int kMaxHardDepth = 20;
     static constexpr size_t kMaxDenseLeafCells = 20000000;
     int leaf_level_ = 0;
     double root_size_ = 1.0;
@@ -479,12 +544,18 @@ private:
                 leaf_level_ = static_cast<int>(std::ceil(std::log(ratio) / std::log(8.0)));
                 leaf_level_ = std::max(0, leaf_level_);
             }
-            // Cap auto depth to keep uniform-grid levels safe; bounded leaf occupancy preserves O(N).
             leaf_level_ = std::min(leaf_level_, kMaxAutoDepth);
+
             int max_count = maxOccupancyAtLevel(leaf_level_);
-            while (max_count > max_leaf && leaf_level_ < kMaxAutoDepth) {
+            while (max_count > max_leaf && leaf_level_ < kMaxHardDepth) {
                 ++leaf_level_;
                 max_count = maxOccupancyAtLevel(leaf_level_);
+            }
+            if (max_count > max_leaf) {
+                std::cerr << "Warning: auto-depth cap reached (level "
+                          << leaf_level_ << "), max leaf occupancy "
+                          << max_count << " > " << max_leaf
+                          << ". O(N) bound may be violated." << std::endl;
             }
         }
     }
@@ -937,7 +1008,7 @@ private:
                         double ry = src_pos.y - target.y;
                         double rz = src_pos.z - target.z;
                         double dist2 = rx * rx + ry * ry + rz * rz;
-                        if (dist2 < fmm_detail::kTiny && soft <= 0.0) {
+                        if (dist2 < fmm_detail::kTiny) {
                             continue;
                         }
                         dist2 += soft * soft;
@@ -1010,7 +1081,7 @@ private:
                         double ry = src_pos.y - targets[i].y;
                         double rz = src_pos.z - targets[i].z;
                         double dist2 = rx * rx + ry * ry + rz * rz;
-                        if (dist2 < fmm_detail::kTiny && soft <= 0.0) {
+                        if (dist2 < fmm_detail::kTiny) {
                             continue;
                         }
                         dist2 += soft * soft;
@@ -1049,11 +1120,426 @@ void computeAccelerationsFMM(const std::vector<double>& masses,
                              FmmTree*& tree,
                              const FmmParameters& params) {
     (void)local_masses;
-    if (tree == nullptr || !tree->update(masses, positions, params)) {
-        delete tree;
-        tree = new FmmTree(masses, positions, params);
+    double build_start = logging_enabled ? MPI_Wtime() : 0.0;
+    // Classical FMM rebuild: recompute tree every timestep for correctness.
+    delete tree;
+    tree = new FmmTree(masses, positions, params);
+    if (logging_enabled) {
+        std::cout << "FMM_BUILD_TIME: " << (MPI_Wtime() - build_start) << std::endl;
     }
+    double eval_start = logging_enabled ? MPI_Wtime() : 0.0;
     tree->evaluateAccelerations(local_positions, local_accelerations, G);
+    if (logging_enabled) {
+        std::cout << "FMM_EVAL_TIME: " << (MPI_Wtime() - eval_start) << std::endl;
+    }
+}
+
+namespace {
+int fmmCoeffCount(int order) {
+    int p = std::max(0, order);
+    return (p + 1) * (p + 2) * (p + 3) / 6;
+}
+
+int gridIndex(int level, int ix, int iy, int iz) {
+    int dim = 1 << level;
+    return (ix * dim + iy) * dim + iz;
+}
+
+int coordToIndex(double coord, double min_coord, double root_size, int dim) {
+    double u = (coord - min_coord) / root_size;
+    if (u < 0.0) {
+        u = 0.0;
+    }
+    if (u >= 1.0) {
+        u = std::nextafter(1.0, 0.0);
+    }
+    int idx = static_cast<int>(u * static_cast<double>(dim));
+    if (idx < 0) {
+        idx = 0;
+    }
+    if (idx >= dim) {
+        idx = dim - 1;
+    }
+    return idx;
+}
+}  // namespace
+
+bool buildFmmBroadcastData(const std::vector<double>& masses,
+                           const std::vector<Position>& positions,
+                           const FmmParameters& params,
+                           FmmBroadcastData& out) {
+    if (positions.empty()) {
+        out = FmmBroadcastData{};
+        return false;
+    }
+    auto start = MPI_Wtime();
+    FmmTree tree(masses, positions, params);
+    tree.exportLeafData(out);
+    if (logging_enabled) {
+        std::cout << "FMM_BUILD_TIME: " << (MPI_Wtime() - start) << std::endl;
+    }
+    return true;
+}
+
+void evaluateFmmBroadcastAccelerations(const FmmBroadcastData& data,
+                                       const std::vector<double>& masses,
+                                       const std::vector<Position>& positions,
+                                       const std::vector<Position>& targets,
+                                       std::vector<Acceleration>& acc,
+                                       double G) {
+    double eval_start = logging_enabled ? MPI_Wtime() : 0.0;
+    size_t n = targets.size();
+    acc.assign(n, Acceleration{0.0, 0.0, 0.0});
+
+    int p = data.order;
+    int ncoeff = fmmCoeffCount(p);
+    int leaf_level = data.leaf_level;
+    int dim = 1 << leaf_level;
+    double root_size = data.root_size;
+    double soft = data.softening;
+    const Position& min_corner = data.min_corner;
+
+    std::unordered_map<int, int> leaf_map;
+    leaf_map.reserve(data.leaf_ix.size());
+    for (size_t i = 0; i < data.leaf_ix.size(); ++i) {
+        int key = gridIndex(leaf_level, data.leaf_ix[i], data.leaf_iy[i], data.leaf_iz[i]);
+        leaf_map[key] = static_cast<int>(i);
+    }
+
+    #pragma omp parallel
+    {
+        std::vector<double> pow_x(p + 1, 1.0);
+        std::vector<double> pow_y(p + 1, 1.0);
+        std::vector<double> pow_z(p + 1, 1.0);
+
+        #pragma omp for schedule(static)
+        for (size_t i = 0; i < n; ++i) {
+            const auto& target = targets[i];
+
+            double max_x = min_corner.x + root_size;
+            double max_y = min_corner.y + root_size;
+            double max_z = min_corner.z + root_size;
+            if (target.x < min_corner.x || target.x > max_x ||
+                target.y < min_corner.y || target.y > max_y ||
+                target.z < min_corner.z || target.z > max_z) {
+                double gx = 0.0, gy = 0.0, gz = 0.0;
+                for (size_t j = 0; j < masses.size(); ++j) {
+                    const auto& src_pos = positions[j];
+                    double rx = src_pos.x - target.x;
+                    double ry = src_pos.y - target.y;
+                    double rz = src_pos.z - target.z;
+                    double dist2 = rx * rx + ry * ry + rz * rz;
+                    if (dist2 < fmm_detail::kTiny) {
+                        continue;
+                    }
+                    dist2 += soft * soft;
+                    double inv = 1.0 / std::sqrt(dist2);
+                    double inv3 = inv * inv * inv;
+                    double mass = masses[j];
+                    gx += -mass * rx * inv3;
+                    gy += -mass * ry * inv3;
+                    gz += -mass * rz * inv3;
+                }
+                acc[i].ax = -G * gx;
+                acc[i].ay = -G * gy;
+                acc[i].az = -G * gz;
+                continue;
+            }
+
+            int ix = coordToIndex(target.x, min_corner.x, root_size, dim);
+            int iy = coordToIndex(target.y, min_corner.y, root_size, dim);
+            int iz = coordToIndex(target.z, min_corner.z, root_size, dim);
+            int key = gridIndex(leaf_level, ix, iy, iz);
+            auto it = leaf_map.find(key);
+            if (it == leaf_map.end()) {
+                double gx = 0.0, gy = 0.0, gz = 0.0;
+                for (size_t j = 0; j < masses.size(); ++j) {
+                    const auto& src_pos = positions[j];
+                    double rx = src_pos.x - target.x;
+                    double ry = src_pos.y - target.y;
+                    double rz = src_pos.z - target.z;
+                    double dist2 = rx * rx + ry * ry + rz * rz;
+                    if (dist2 < fmm_detail::kTiny) {
+                        continue;
+                    }
+                    dist2 += soft * soft;
+                    double inv = 1.0 / std::sqrt(dist2);
+                    double inv3 = inv * inv * inv;
+                    double mass = masses[j];
+                    gx += -mass * rx * inv3;
+                    gy += -mass * ry * inv3;
+                    gz += -mass * rz * inv3;
+                }
+                acc[i].ax = -G * gx;
+                acc[i].ay = -G * gy;
+                acc[i].az = -G * gz;
+                continue;
+            }
+            int leaf_idx = it->second;
+
+            double cx = data.leaf_center[static_cast<size_t>(leaf_idx) * 3u];
+            double cy = data.leaf_center[static_cast<size_t>(leaf_idx) * 3u + 1u];
+            double cz = data.leaf_center[static_cast<size_t>(leaf_idx) * 3u + 2u];
+            double dx = target.x - cx;
+            double dy = target.y - cy;
+            double dz = target.z - cz;
+
+            pow_x[0] = 1.0;
+            pow_y[0] = 1.0;
+            pow_z[0] = 1.0;
+            for (int k = 1; k <= p; ++k) {
+                pow_x[k] = pow_x[k - 1] * dx;
+                pow_y[k] = pow_y[k - 1] * dy;
+                pow_z[k] = pow_z[k - 1] * dz;
+            }
+
+            double gx = 0.0, gy = 0.0, gz = 0.0;
+            const double* local = data.leaf_local.data() +
+                                  static_cast<size_t>(leaf_idx) * static_cast<size_t>(ncoeff);
+            int coeff_idx = 0;
+            for (int nsum = 0; nsum <= p; ++nsum) {
+                for (int x = 0; x <= nsum; ++x) {
+                    for (int y = 0; y <= (nsum - x); ++y) {
+                        int z = nsum - x - y;
+                        double coeff = local[coeff_idx];
+                        if (x > 0) {
+                            gx += x * coeff * pow_x[x - 1] * pow_y[y] * pow_z[z];
+                        }
+                        if (y > 0) {
+                            gy += y * coeff * pow_x[x] * pow_y[y - 1] * pow_z[z];
+                        }
+                        if (z > 0) {
+                            gz += z * coeff * pow_x[x] * pow_y[y] * pow_z[z - 1];
+                        }
+                        ++coeff_idx;
+                    }
+                }
+            }
+
+            int neigh_start = data.neighbor_offsets[static_cast<size_t>(leaf_idx)];
+            int neigh_end = data.neighbor_offsets[static_cast<size_t>(leaf_idx) + 1u];
+            for (int ni = neigh_start; ni < neigh_end; ++ni) {
+                int nleaf = data.neighbors[static_cast<size_t>(ni)];
+                int part_start = data.particle_offsets[static_cast<size_t>(nleaf)];
+                int part_end = data.particle_offsets[static_cast<size_t>(nleaf) + 1u];
+                for (int pi = part_start; pi < part_end; ++pi) {
+                    int body = data.particles[static_cast<size_t>(pi)];
+                    const auto& src_pos = positions[static_cast<size_t>(body)];
+                    double rx = src_pos.x - target.x;
+                    double ry = src_pos.y - target.y;
+                    double rz = src_pos.z - target.z;
+                    double dist2 = rx * rx + ry * ry + rz * rz;
+                    if (dist2 < fmm_detail::kTiny) {
+                        continue;
+                    }
+                    dist2 += soft * soft;
+                    double inv = 1.0 / std::sqrt(dist2);
+                    double inv3 = inv * inv * inv;
+                    double mass = masses[static_cast<size_t>(body)];
+                    gx += -mass * rx * inv3;
+                    gy += -mass * ry * inv3;
+                    gz += -mass * rz * inv3;
+                }
+            }
+
+            acc[i].ax = -G * gx;
+            acc[i].ay = -G * gy;
+            acc[i].az = -G * gz;
+        }
+    }
+
+    if (logging_enabled) {
+        std::cout << "FMM_EVAL_TIME: " << (MPI_Wtime() - eval_start) << std::endl;
+    }
+}
+
+void evaluateFmmBroadcastPotentials(const FmmBroadcastData& data,
+                                    const std::vector<double>& masses,
+                                    const std::vector<Position>& positions,
+                                    const std::vector<Position>& targets,
+                                    std::vector<double>& pot) {
+    size_t n = targets.size();
+    pot.assign(n, 0.0);
+
+    int p = data.order;
+    int ncoeff = fmmCoeffCount(p);
+    int leaf_level = data.leaf_level;
+    int dim = 1 << leaf_level;
+    double root_size = data.root_size;
+    double soft = data.softening;
+    const Position& min_corner = data.min_corner;
+
+    std::unordered_map<int, int> leaf_map;
+    leaf_map.reserve(data.leaf_ix.size());
+    for (size_t i = 0; i < data.leaf_ix.size(); ++i) {
+        int key = gridIndex(leaf_level, data.leaf_ix[i], data.leaf_iy[i], data.leaf_iz[i]);
+        leaf_map[key] = static_cast<int>(i);
+    }
+
+    #pragma omp parallel
+    {
+        std::vector<double> pow_x(p + 1, 1.0);
+        std::vector<double> pow_y(p + 1, 1.0);
+        std::vector<double> pow_z(p + 1, 1.0);
+
+        #pragma omp for schedule(static)
+        for (size_t i = 0; i < n; ++i) {
+            const auto& target = targets[i];
+
+            double max_x = min_corner.x + root_size;
+            double max_y = min_corner.y + root_size;
+            double max_z = min_corner.z + root_size;
+            if (target.x < min_corner.x || target.x > max_x ||
+                target.y < min_corner.y || target.y > max_y ||
+                target.z < min_corner.z || target.z > max_z) {
+                double phi = 0.0;
+                for (size_t j = 0; j < masses.size(); ++j) {
+                    const auto& src_pos = positions[j];
+                    double rx = src_pos.x - target.x;
+                    double ry = src_pos.y - target.y;
+                    double rz = src_pos.z - target.z;
+                    double dist2 = rx * rx + ry * ry + rz * rz;
+                    if (dist2 < fmm_detail::kTiny) {
+                        continue;
+                    }
+                    dist2 += soft * soft;
+                    double inv = 1.0 / std::sqrt(dist2);
+                    phi += masses[j] * inv;
+                }
+                pot[i] = phi;
+                continue;
+            }
+
+            int ix = coordToIndex(target.x, min_corner.x, root_size, dim);
+            int iy = coordToIndex(target.y, min_corner.y, root_size, dim);
+            int iz = coordToIndex(target.z, min_corner.z, root_size, dim);
+            int key = gridIndex(leaf_level, ix, iy, iz);
+            auto it = leaf_map.find(key);
+            if (it == leaf_map.end()) {
+                double phi = 0.0;
+                for (size_t j = 0; j < masses.size(); ++j) {
+                    const auto& src_pos = positions[j];
+                    double rx = src_pos.x - target.x;
+                    double ry = src_pos.y - target.y;
+                    double rz = src_pos.z - target.z;
+                    double dist2 = rx * rx + ry * ry + rz * rz;
+                    if (dist2 < fmm_detail::kTiny) {
+                        continue;
+                    }
+                    dist2 += soft * soft;
+                    double inv = 1.0 / std::sqrt(dist2);
+                    phi += masses[j] * inv;
+                }
+                pot[i] = phi;
+                continue;
+            }
+            int leaf_idx = it->second;
+
+            double cx = data.leaf_center[static_cast<size_t>(leaf_idx) * 3u];
+            double cy = data.leaf_center[static_cast<size_t>(leaf_idx) * 3u + 1u];
+            double cz = data.leaf_center[static_cast<size_t>(leaf_idx) * 3u + 2u];
+            double dx = target.x - cx;
+            double dy = target.y - cy;
+            double dz = target.z - cz;
+
+            pow_x[0] = 1.0;
+            pow_y[0] = 1.0;
+            pow_z[0] = 1.0;
+            for (int k = 1; k <= p; ++k) {
+                pow_x[k] = pow_x[k - 1] * dx;
+                pow_y[k] = pow_y[k - 1] * dy;
+                pow_z[k] = pow_z[k - 1] * dz;
+            }
+
+            double phi = 0.0;
+            const double* local = data.leaf_local.data() +
+                                  static_cast<size_t>(leaf_idx) * static_cast<size_t>(ncoeff);
+            int coeff_idx = 0;
+            for (int nsum = 0; nsum <= p; ++nsum) {
+                for (int x = 0; x <= nsum; ++x) {
+                    for (int y = 0; y <= (nsum - x); ++y) {
+                        int z = nsum - x - y;
+                        phi += local[coeff_idx] * pow_x[x] * pow_y[y] * pow_z[z];
+                        ++coeff_idx;
+                    }
+                }
+            }
+
+            int neigh_start = data.neighbor_offsets[static_cast<size_t>(leaf_idx)];
+            int neigh_end = data.neighbor_offsets[static_cast<size_t>(leaf_idx) + 1u];
+            for (int ni = neigh_start; ni < neigh_end; ++ni) {
+                int nleaf = data.neighbors[static_cast<size_t>(ni)];
+                int part_start = data.particle_offsets[static_cast<size_t>(nleaf)];
+                int part_end = data.particle_offsets[static_cast<size_t>(nleaf) + 1u];
+                for (int pi = part_start; pi < part_end; ++pi) {
+                    int body = data.particles[static_cast<size_t>(pi)];
+                    const auto& src_pos = positions[static_cast<size_t>(body)];
+                    double rx = src_pos.x - target.x;
+                    double ry = src_pos.y - target.y;
+                    double rz = src_pos.z - target.z;
+                    double dist2 = rx * rx + ry * ry + rz * rz;
+                    if (dist2 < fmm_detail::kTiny) {
+                        continue;
+                    }
+                    dist2 += soft * soft;
+                    double inv = 1.0 / std::sqrt(dist2);
+                    phi += masses[static_cast<size_t>(body)] * inv;
+                }
+            }
+
+            pot[i] = phi;
+        }
+    }
+}
+
+void computeGlobalEnergiesParallelFMMBroadcast(const FmmBroadcastData& data,
+                                               const std::vector<double>& masses,
+                                               const std::vector<Position>& positions,
+                                               const std::vector<Position>& local_positions,
+                                               const std::vector<Velocity>& local_velocities,
+                                               double G,
+                                               int rank, int size,
+                                               const std::vector<int>& displs,
+                                               const std::vector<int>& sendcounts,
+                                               int local_n,
+                                               double& kinetic_energy,
+                                               double& potential_energy,
+                                               double& total_energy,
+                                               double& virial_equilibrium) {
+    (void)size;
+    (void)sendcounts;
+
+    int start_i = displs[rank];
+    double local_kinetic = 0.0;
+    double local_potential = 0.0;
+
+    #pragma omp parallel for reduction(+:local_kinetic) schedule(static)
+    for (int i = 0; i < local_n; i++) {
+        double v2 = local_velocities[i].vx * local_velocities[i].vx +
+                    local_velocities[i].vy * local_velocities[i].vy +
+                    local_velocities[i].vz * local_velocities[i].vz;
+        local_kinetic += 0.5 * masses[start_i + i] * v2;
+    }
+
+    std::vector<double> local_potentials;
+    evaluateFmmBroadcastPotentials(data, masses, positions, local_positions, local_potentials);
+    #pragma omp parallel for reduction(+:local_potential) schedule(static)
+    for (int i = 0; i < local_n; i++) {
+        double phi = local_potentials[static_cast<size_t>(i)];
+        local_potential += -G * masses[start_i + i] * phi;
+    }
+
+    double global_kinetic = 0.0;
+    double global_potential = 0.0;
+    MPI_Allreduce(&local_kinetic, &global_kinetic, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+    MPI_Allreduce(&local_potential, &global_potential, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+
+    kinetic_energy = global_kinetic;
+    potential_energy = global_potential * 0.5;
+    total_energy = kinetic_energy + potential_energy;
+    virial_equilibrium = (potential_energy != 0.0)
+        ? -2.0 * (kinetic_energy / potential_energy)
+        : 0.0;
 }
 
 void computePotentialsFMM(const std::vector<Position>& local_positions,
@@ -1079,7 +1565,8 @@ void computeGlobalEnergiesParallelFMM(const std::vector<double>& masses,
                                       double& potential_energy,
                                       double& total_energy,
                                       double& virial_equilibrium,
-                                      const FmmTree* tree) {
+                                      const FmmTree* tree,
+                                      double softening) {
     (void)size;
     (void)sendcounts;
 
@@ -1098,13 +1585,9 @@ void computeGlobalEnergiesParallelFMM(const std::vector<double>& masses,
     if (tree != nullptr) {
         std::vector<double> local_potentials;
         tree->evaluatePotentials(local_positions, local_potentials);
-        double soft = tree->softening();
         #pragma omp parallel for reduction(+:local_potential) schedule(static)
         for (int i = 0; i < local_n; i++) {
             double phi = local_potentials[i];
-            if (soft > 0.0) {
-                phi -= masses[start_i + i] / soft;
-            }
             local_potential += -G * masses[start_i + i] * phi;
         }
     } else {
@@ -1120,6 +1603,7 @@ void computeGlobalEnergiesParallelFMM(const std::vector<double>& masses,
                 if (distSqr <= 0.0) {
                     continue;
                 }
+                distSqr += softening * softening;
                 double dist = std::sqrt(distSqr);
                 local_potential += -G * masses[i] * masses[j] / dist;
             }

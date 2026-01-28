@@ -32,6 +32,7 @@ set -x
 #   t_end: 1d
 #   vs: 1d
 #   theta: 1.05 (Barnes-Hut only)
+#   method: all | bh | fmm (default: all)
 # =============================================================================
 
 # Script directory (project root)
@@ -68,7 +69,7 @@ dt=${2:-"1h"}
 t_end=${3:-"1d"}
 vs=${4:-"1d"}
 theta=${5:-"1.05"}
-method=${6:-${METHOD:-"fmm"}}
+method=${6:-${METHOD:-"all"}}
 fmm_order=${7:-${FMM_ORDER:-"3"}}
 fmm_leaf=${8:-${FMM_LEAF:-"100"}}
 fmm_depth=${9:-${FMM_DEPTH:-"-1"}}
@@ -82,12 +83,42 @@ fmm_depth_values=(${FMM_DEPTH_VALUES:-"-1 3 4 5"})
 fmm_order_values=(${FMM_ORDER_VALUES:-"2 3 4 5 6 7"})
 
 method=$(echo "$method" | tr '[:upper:]' '[:lower:]')
-if [ "$method" = "bh" ]; then
-    echo "Error: benchmark.sh is FMM-only. Use benchmark/benchmark_compare_methods.sh for BH vs FMM comparisons." >&2
-    exit 1
+if [ "$method" = "all" ] || [ "$method" = "both" ] || [ "$method" = "compare" ]; then
+    echo "Running combined Barnes-Hut + FMM benchmarks..."
+
+    bash "$PROJECT_ROOT/benchmark.sh" "$file" "$dt" "$t_end" "$vs" "$theta" "bh"
+    bash "$PROJECT_ROOT/benchmark.sh" "$file" "$dt" "$t_end" "$vs" "$theta" "fmm" "$fmm_order" "$fmm_leaf" "$fmm_depth"
+
+    sanitized_file=$(basename "$file" .csv | tr -c 'A-Za-z0-9' '_')
+    bh_dir="$PROJECT_ROOT/benchmark/${sanitized_file}_dt_${dt}_tend_${t_end}_vs_${vs}_bh_theta_${theta}"
+    fmm_dir="$PROJECT_ROOT/benchmark/${sanitized_file}_dt_${dt}_tend_${t_end}_vs_${vs}_fmm_p_${fmm_order}"
+    compare_dir="$PROJECT_ROOT/benchmark/compare_${sanitized_file}_dt_${dt}_tend_${t_end}_vs_${vs}"
+    mkdir -p "$compare_dir"
+
+    if command -v python3 &> /dev/null; then
+        python3 "$PROJECT_ROOT/benchmark/plot_compare_methods.py" \
+            --bh "$bh_dir" \
+            --fmm "$fmm_dir" \
+            --out "$compare_dir/plot_compare_methods.png" \
+            --out-dir "$compare_dir"
+    else
+        echo "Warning: python3 not found; skipping compare plot." >&2
+    fi
+
+    echo "Comparison complete."
+    echo "BH dir:  $bh_dir"
+    echo "FMM dir: $fmm_dir"
+    echo "Plot:    $compare_dir/plot_compare_methods.png"
+    exit 0
 fi
-accuracy_label="order"
-fixed_accuracy="$fmm_order"
+
+if [ "$method" = "bh" ]; then
+    accuracy_label="theta"
+    fixed_accuracy="$theta"
+else
+    accuracy_label="order"
+    fixed_accuracy="$fmm_order"
+fi
 
 # Convert relative paths to absolute
 if [[ "$file" != /* ]]; then
@@ -182,7 +213,7 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_grid" != "0" ]; then
 fi
 
 # Parameter Ranges
-body_counts=(1000 10000 50000 100000 200000 300000)
+body_counts=(10000 50000 100000 200000 300000)
 node_counts=(1 2 3 4)
 thread_counts=(2 4 8 12 16 20 24 28 32)
 if [ "$method" = "bh" ]; then
@@ -260,7 +291,7 @@ run_simulation() {
             --error "${log_base}_%t.log" \
             "$simulate_binary" \
             --file "$file" --dt "$dt" --t_end "$t_end" --vs "$vs" \
-            --vs_dir "$benchmark_dir/vs_outputs" $algo_args --bodies "$bodies" --log || exit_code=$?
+            --vs_dir "$benchmark_dir/vs_outputs" $algo_args --bodies "$bodies" --log --benchmark || exit_code=$?
         cd "$PROJECT_ROOT"
         if [ -f "${log_base}_0.log" ]; then
             log_file="${log_base}_0.log"
@@ -273,7 +304,7 @@ run_simulation() {
         cd "$BUILD_DIR"
         mpirun -np "$nodes" "$simulate_binary" \
             --file "$file" --dt "$dt" --t_end "$t_end" --vs "$vs" \
-            --vs_dir "$benchmark_dir/vs_outputs" $algo_args --bodies "$bodies" >"$log_file" 2>&1 || exit_code=$?
+            --vs_dir "$benchmark_dir/vs_outputs" $algo_args --bodies "$bodies" --benchmark >"$log_file" 2>&1 || exit_code=$?
         cd "$PROJECT_ROOT"
     fi
 
@@ -887,6 +918,91 @@ PY
 fi
 
 # =======================
+# Optional Phase 7: Runtime and Error vs. (p, leaf) grid
+# =======================
+if [ "$method" = "fmm" ] && [ "$sweep_fmm_grid" != "0" ]; then
+    echo "Starting Phase 7: Runtime and Energy Drift vs. (p, leaf) grid (depth=$fmm_depth)"
+
+    original_fmm_leaf="$fmm_leaf"
+    sorted_leaf_values=($(printf "%s\n" "${fmm_leaf_values[@]}" | sort -n))
+    sorted_order_values=($(printf "%s\n" "${fmm_order_values[@]}" | sort -n))
+
+    # Reference: highest order + smallest leaf (most accurate, usually slowest)
+    grid_reference_found=false
+    for ((i=${#sorted_order_values[@]}-1; i>=0; i--)); do
+        attempt_order="${sorted_order_values[$i]}"
+        for attempt_leaf in "${sorted_leaf_values[@]}"; do
+            echo "Attempting grid reference run with order=$attempt_order leaf=$attempt_leaf"
+            fmm_leaf="$attempt_leaf"
+            metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$attempt_order")
+            runtime_ref=$(select_runtime "$metrics_ref")
+            energy_drift_ref=$(echo "$metrics_ref" | awk '{print $5}')
+            if [ "$runtime_ref" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
+                grid_reference_order="$attempt_order"
+                grid_reference_leaf="$attempt_leaf"
+                grid_reference_found=true
+                break 2
+            fi
+            echo "Warning: grid reference run failed for order=$attempt_order leaf=$attempt_leaf, trying next value..." >&2
+        done
+    done
+
+    if [ "$grid_reference_found" = false ]; then
+        echo "Error: Could not find a valid reference run for grid sweep." >&2
+        exit 1
+    fi
+
+    if [ ! -f "$scenario_save_path" ]; then
+        echo "Error: Expected final state file not found after grid reference run: $scenario_save_path" >&2
+        exit 1
+    fi
+    cp "$scenario_save_path" "$reference_grid_state_file"
+    echo "$grid_reference_order $grid_reference_leaf $runtime_ref 0.0 $energy_drift_ref 1.0" >> "$data_grid_file"
+
+    for current_order in "${sorted_order_values[@]}"; do
+        for current_leaf in "${sorted_leaf_values[@]}"; do
+            if [ "$current_order" = "$grid_reference_order" ] && [ "$current_leaf" = "$grid_reference_leaf" ]; then
+                continue
+            fi
+            echo "Running grid sweep with order=$current_order leaf=$current_leaf"
+            fmm_leaf="$current_leaf"
+
+            metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$current_order")
+            runtime=$(select_runtime "$metrics")
+            energy_drift=$(echo "$metrics" | awk '{print $5}')
+
+            relative_error="na"
+            if [ "$energy_drift" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
+                if ! relative_error=$(python3 - "$energy_drift" "$energy_drift_ref" <<'PY' 2>/dev/null
+import sys
+try:
+    current = float(sys.argv[1])
+    reference = float(sys.argv[2])
+    if reference == 0.0:
+        raise ZeroDivisionError
+    print(f"{current / reference:.6f}")
+except Exception:
+    raise SystemExit(1)
+PY
+                ); then
+                    relative_error="na"
+                fi
+            fi
+
+            if [ ! -f "$scenario_save_path" ]; then
+                echo "Error: Expected final state file not found after order=$current_order leaf=$current_leaf run: $scenario_save_path" >&2
+                exit 1
+            fi
+            distance_error=$(compute_distance_error "$reference_grid_state_file" "$scenario_save_path")
+            echo "$current_order $current_leaf $runtime $distance_error $energy_drift $relative_error" >> "$data_grid_file"
+        done
+    done
+
+    fmm_leaf="$original_fmm_leaf"
+    echo "Phase 7 completed."
+fi
+
+# =======================
 # Generate Plots using GNUplot
 # =======================
 
@@ -1069,7 +1185,7 @@ EOF
     fi
 fi
 
-# 7. Combined (p, leaf) grid plot
+# 8. Combined (p, leaf) grid plot
 if [ "$method" = "fmm" ] && [ "$sweep_fmm_grid" != "0" ] && [ -f "$data_grid_file" ] && [ $(wc -l < "$data_grid_file") -gt 1 ]; then
     # Prefer the enhanced Python plotter; if unavailable, leave the data file for manual plotting.
     if [ ! -f "$plot_grid_file" ]; then

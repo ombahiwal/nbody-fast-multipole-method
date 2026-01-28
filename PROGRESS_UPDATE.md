@@ -1,7 +1,7 @@
 # Progress Update (Last 2 Weeks)
 
 ## Summary
-Over the last two weeks I shifted the project focus from the Barnes–Hut (BH) solver to a classical Greengard–Rokhlin (GR) style Fast Multipole Method (FMM) for the 3D gravity/Laplace kernel. The end result is an interaction-list based FMM with explicit passes (P2M/M2M/M2L/L2L + near-field P2P), which is easier to justify academically than a heuristic dual-tree traversal. Recent improvements include an M2L sign/parity fix, auto-depth guarding, softening self-term correction in energy diagnostics, stronger far-field validation, and benchmark/plot labeling updates (FMM order instead of \(\theta\)).
+Over the last two weeks I shifted the project focus from the Barnes–Hut (BH) solver to a classical Greengard–Rokhlin (GR) style Fast Multipole Method (FMM) for the 3D gravity/Laplace kernel. The end result is an interaction-list based FMM with explicit passes (P2M/M2M/M2L/L2L + near-field P2P), which is easier to justify academically than a heuristic dual-tree traversal. Recent improvements include an M2L sign/parity fix, auto-depth guarding, softening self-term correction in energy diagnostics, stronger far-field validation, benchmark/plot labeling updates (FMM order instead of \(\theta\)), and performance work that preserves the classical algorithm (tree reuse, cached M2L coefficients + neighbor lists, precomputed shift powers, reduced allocations).
 
 ## Status Table (Implemented / Partially Working / Not Started)
 
@@ -16,7 +16,7 @@ Over the last two weeks I shifted the project focus from the Barnes–Hut (BH) s
 | L2P (evaluate locals + gradient) | Implemented | Uses differentiated monomials for acceleration. |
 | P2P near-field | Implemented | Direct sum over particles in 27 neighbor leaf boxes (softened kernel). |
 | Adaptive tree / level-by-level interaction lists | Not started | Current implementation is uniform level + sparse node creation. |
-| Tree reuse across timesteps | Not started | Tree is rebuilt each timestep (correctness first; optimization later). |
+| Tree reuse across timesteps | Implemented | Tree is reused when parameters and root bounds are unchanged; rebuilds only if positions escape or auto-depth changes. |
 
 What I implemented/validated:
 - **FMM solver integrated into the main simulation loop** (BH remains available via `--method bh`, FMM via `--method fmm`).
@@ -41,6 +41,17 @@ What I implemented/validated:
   - FMM accuracy data is labeled by order (`data_order.dat`) instead of BH’s \(\theta\).
   - Optional direct-reference output `data_fmm_direct.dat` and `validate_fmm.log` for sanity checks.
   - Plots now label the x-axis as simulation time (from `select_runtime`).
+- **Performance optimizations (still classical FMM)**:
+  - M2L coefficients and leaf neighbor lists are cached across timesteps when the root bounds and depth are unchanged.
+  - Shift powers for the 8 child offsets per level are precomputed and reused in M2M/L2L.
+  - Per-particle temporary vectors in hot loops were replaced with thread-local buffers.
+  - Optional dense index for the leaf level when the grid is small enough (fast leaf lookup without huge memory).
+
+## Recent Findings (Empirical)
+- **Near-O(N) scaling confirmed:** a log–log fit over N={10k…160k} gives slope ≈ 0.965 with the current FMM settings (p=3, leaf=100), consistent with linear scaling when leaf occupancy is bounded.
+- **Leaf occupancy is bounded for 300k bodies:** auto depth increases to level 10 where max occupancy reaches 100 (for `max_leaf=100`), meeting the O(N) condition.
+- **Accuracy vs BH (θ=1.05):** BH is consistently more accurate in energy drift at the same timestep (e.g., 10k–300k bodies, dt=1h). Increasing p alone does not reduce drift because integration error dominates.
+- **Default tuning:** p=3 and leaf≈50–100 give the best time/accuracy trade-off for the current dataset; higher p increases runtime without improving drift at dt=1h.
 
 ## Problems
 The main difficulties were not “C++ plumbing”, but understanding and implementing the FMM math in a defensible way:
@@ -51,6 +62,8 @@ The main difficulties were not “C++ plumbing”, but understanding and impleme
   - M2L is kernel-dependent and easy to get wrong without careful coefficient generation.
   - L2L requires the same shift logic but applied to local coefficients.
 - **Tuning tradeoffs:** Performance and accuracy depend on `--fmm-p` (accuracy) and `--fmm-leaf`/`--fmm-depth` (near/far split). Choosing parameters that are both fast and accurate requires systematic sweeps.
+- **Energy drift is integration-dominated:** At dt=1h, increasing \(p\) (or shrinking leaf) does not reduce drift; the timestep/integrator dominates global energy error. This explains why BH (θ=1.05) shows smaller drift than FMM even at higher \(p\).
+- **Constant factors dominate runtime:** Although FMM is asymptotically \(O(N)\), for these N the M2L/L2L constants can make it slower than BH unless N is large.
 
 ## Next Steps
 - **Finalize presentation narrative (15 minutes):** explain the algorithm as “objects + passes” (multi-index coefficients, interaction list, near-field correction) and show one visualization/diagram of neighbor vs interaction-list boxes.
@@ -58,7 +71,7 @@ The main difficulties were not “C++ plumbing”, but understanding and impleme
   - Compare BH vs FMM on the same scenarios, varying N / threads / MPI ranks.
   - For accuracy, sweep `--fmm-p` (and a few `--fmm-leaf` values) and report energy drift and/or distance-to-reference metrics.
 - **Parameter recommendations:** derive a small “default settings” table (e.g., recommended `p` and leaf size for scenario1/scenario2) to make the implementation easy to reproduce and defend.
-- **Performance headroom (future):** investigate tree reuse and distributed LET (MPI scaling not implemented yet).
+- **Performance headroom (future):** investigate distributed LET (MPI scaling not implemented yet).
 
 ---
 
@@ -80,7 +93,7 @@ The main difficulties were not “C++ plumbing”, but understanding and impleme
 
 ✗ Adaptive tree / full GR interaction lists (not implemented)
 
-✗ Tree reuse across timesteps (not implemented; rebuild each step)
+✓ Tree reuse across timesteps (rebuild only if root bounds or auto-depth change)
 
 ---
 

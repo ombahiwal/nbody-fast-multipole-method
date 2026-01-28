@@ -3,7 +3,8 @@
 Compare Barnes-Hut vs FMM benchmark outputs and plot overlayed runtimes.
 
 Usage:
-  python3 benchmark/plot_compare_methods.py --bh <bh_dir> --fmm <fmm_dir> [--out <output_png>]
+    python3 benchmark/plot_compare_methods.py --bh <bh_dir> --fmm <fmm_dir> [--out <output_png>]
+    python3 benchmark/plot_compare_methods.py --bh <bh_dir> --fmm <fmm_dir> --out-dir <dir>
 """
 
 from __future__ import annotations
@@ -115,11 +116,47 @@ def plot_overlay(
     ax.legend(fontsize=9, loc="best")
 
 
+def save_single_plot(
+    out_path: Path,
+    bh_xy: Optional[Tuple[np.ndarray, np.ndarray]],
+    fmm_xy: Optional[Tuple[np.ndarray, np.ndarray]],
+    bh_label: str,
+    fmm_label: str,
+    xlabel: str,
+    ylabel: str,
+    title: str,
+    xscale: Optional[str] = None,
+    yscale: Optional[str] = None,
+) -> None:
+    fig, ax = plt.subplots(figsize=(7.2, 5.2), dpi=150)
+    plot_overlay(
+        ax,
+        bh_xy,
+        fmm_xy,
+        bh_label,
+        fmm_label,
+        xlabel=xlabel,
+        ylabel=ylabel,
+        title=title,
+        xscale=xscale,
+        yscale=yscale,
+    )
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=300, bbox_inches="tight")
+    plt.close(fig)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Compare Barnes-Hut vs FMM benchmark results.")
     parser.add_argument("--bh", required=True, help="Benchmark directory for Barnes-Hut.")
     parser.add_argument("--fmm", required=True, help="Benchmark directory for FMM.")
     parser.add_argument("--out", help="Output PNG path (default: ./plot_compare_methods.png).")
+    parser.add_argument("--out-dir", help="Directory to write separate comparison plots.")
+    parser.add_argument(
+        "--separate",
+        action="store_true",
+        help="Write separate plots in addition to the combined figure.",
+    )
     args = parser.parse_args()
 
     bh_dir = Path(args.bh).expanduser().resolve()
@@ -133,6 +170,16 @@ def main() -> int:
 
     out_path = Path(args.out).expanduser().resolve() if args.out else Path.cwd() / "plot_compare_methods.png"
     out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    out_dir: Optional[Path]
+    if args.out_dir:
+        out_dir = Path(args.out_dir).expanduser().resolve()
+    elif args.separate:
+        out_dir = out_path.parent
+    else:
+        out_dir = None
+    if out_dir is not None:
+        out_dir.mkdir(parents=True, exist_ok=True)
 
     bh_meta = load_meta(bh_dir)
     fmm_meta = load_meta(fmm_dir)
@@ -205,6 +252,51 @@ def main() -> int:
     plt.savefig(out_path, dpi=300, bbox_inches="tight")
     plt.close()
     print(f"Wrote comparison plot: {out_path}")
+
+    if out_dir is not None:
+        save_single_plot(
+            out_dir / "compare_bodies.png",
+            bh_bodies,
+            fmm_bodies,
+            bh_label,
+            fmm_label,
+            xlabel="Bodies",
+            ylabel="Simulation time [s]",
+            title="Runtime vs Bodies",
+            xscale="log",
+            yscale="log",
+        )
+        save_single_plot(
+            out_dir / "compare_threads.png",
+            bh_threads,
+            fmm_threads,
+            bh_label,
+            fmm_label,
+            xlabel="OpenMP threads",
+            ylabel="Simulation time [s]",
+            title="Runtime vs Threads",
+        )
+        save_single_plot(
+            out_dir / "compare_nodes.png",
+            bh_nodes,
+            fmm_nodes,
+            bh_label,
+            fmm_label,
+            xlabel="MPI nodes",
+            ylabel="Simulation time [s]",
+            title="Runtime vs Nodes",
+        )
+        save_single_plot(
+            out_dir / "compare_accuracy.png",
+            bh_acc,
+            fmm_acc,
+            bh_label,
+            fmm_label,
+            xlabel="Accuracy parameter (theta or p)",
+            ylabel="Simulation time [s]",
+            title="Runtime vs Accuracy Parameter",
+        )
+        print(f"Wrote separate comparison plots in: {out_dir}")
     return 0
 
 
