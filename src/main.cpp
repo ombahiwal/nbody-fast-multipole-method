@@ -687,7 +687,6 @@ int main(int argc, char* argv[]) {
             return;
         }
 
-        constexpr int kMaxAutoDepth = 10;
         constexpr int kMaxHardDepth = 20;
         const int global_n = num_bodies;
 
