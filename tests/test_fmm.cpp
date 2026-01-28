@@ -72,6 +72,7 @@ TEST(FMMTest, SmallSystemMatchesDirect) {
     params.max_leaf_bodies = 1;
     params.max_depth = -1;
     params.softening = 1e-3;
+    params.adaptive = false;
 
     double G = 1.0;
     computeAccelerationsFMM(masses, positions, local_masses, local_positions,
@@ -110,6 +111,7 @@ TEST(FMMTest, ExternalTargetInEmptyLeafMatchesDirect) {
     params.max_leaf_bodies = 1;
     params.max_depth = -1;
     params.softening = 1e-3;
+    params.adaptive = false;
 
     std::vector<Acceleration> local_accelerations(targets.size());
     computeAccelerationsFMM(masses, positions, masses, targets,
@@ -138,6 +140,7 @@ TEST(FMMTest, FarFieldInteractionMatchesDirect) {
     params.max_leaf_bodies = 1;
     params.max_depth = 2;
     params.softening = 1e-6;
+    params.adaptive = false;
 
     std::vector<Acceleration> local_accelerations(positions.size());
     computeAccelerationsFMM(masses, positions, masses, positions,
@@ -177,6 +180,7 @@ TEST(FMMTest, DeeperTreeFarFieldIsReasonable) {
     params.max_leaf_bodies = 4;  // forces a deeper tree for n=128
     params.max_depth = -1;
     params.softening = 1e-3;
+    params.adaptive = false;
 
     std::vector<Acceleration> a_fmm(positions.size());
     FmmTree* tree = nullptr;

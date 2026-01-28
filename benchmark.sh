@@ -22,6 +22,9 @@ set -x
 #   - MPI node count
 #   - Accuracy parameter (order for FMM)
 #
+# Note: FMM logs include FMM_BUILD_TIME and FMM_EVAL_TIME when --log is enabled.
+# Note: MPI FMM uses Morton partition + LET exchange (distributed FMM).
+#
 # Usage:
 #   sbatch benchmark.sh [input_file] [dt] [t_end] [vs] [theta] [method] [fmm_order] [fmm_leaf] [fmm_depth]
 #   or set METHOD/FMM_ORDER/FMM_LEAF/FMM_DEPTH environment variables

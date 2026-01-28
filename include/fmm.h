@@ -2,13 +2,19 @@
 #define FMM_H
 
 #include <vector>
+#include <cstddef>
 #include "body.h"
 
 struct FmmParameters {
     int order = 3;              // Expansion order (p)
     int max_leaf_bodies = 100;  // Maximum bodies per leaf
-    int max_depth = -1;         // Fixed depth override (-1 = auto)
+    int max_depth = -1;         // Fixed depth override (>=0). -1 = auto uniform depth.
+    bool adaptive = false;      // Enable adaptive octree refinement (experimental).
     double softening = 1e-11;   // Softening parameter (AU)
+    bool use_fixed_root = false;  // Use provided root bounds for distributed runs
+    Position root_min{};          // Global min corner when use_fixed_root = true
+    double root_size = 0.0;       // Global root size when use_fixed_root = true
+    int dense_level = -1;         // Densify nodes up to this level (-1 = none)
 };
 
 struct FmmBroadcastData {
@@ -93,5 +99,53 @@ void computeGlobalEnergiesParallelFMMBroadcast(const FmmBroadcastData& data,
                                                double& virial_equilibrium);
 
 void destroyFmmTree(FmmTree*& tree);
+
+// Distributed helpers (opaque FmmTree, controlled via functions below).
+FmmTree* buildFmmTreeDistributed(const std::vector<double>& masses,
+                                 const std::vector<Position>& positions,
+                                 size_t local_count,
+                                 const FmmParameters& params);
+
+void recomputeFmmLocals(FmmTree* tree);
+
+void evaluateFmmTreeAccelerations(const FmmTree* tree,
+                                  const std::vector<Position>& targets,
+                                  std::vector<Acceleration>& acc,
+                                  double G);
+
+void evaluateFmmTreePotentials(const FmmTree* tree,
+                               const std::vector<Position>& targets,
+                               std::vector<double>& pot);
+
+void exportFmmMultipolesInBox(const FmmTree* tree,
+                              int level,
+                              int ix_min, int ix_max,
+                              int iy_min, int iy_max,
+                              int iz_min, int iz_max,
+                              std::vector<int>& keys,
+                              std::vector<double>& coeffs);
+
+void importFmmMultipolesByKey(FmmTree* tree,
+                              int level,
+                              const std::vector<int>& keys,
+                              const std::vector<double>& coeffs);
+
+void exportFmmDenseMultipoles(const FmmTree* tree,
+                              int max_level,
+                              std::vector<double>& coeffs);
+
+void importFmmDenseMultipoles(FmmTree* tree,
+                              int max_level,
+                              const std::vector<double>& coeffs);
+
+void computeGlobalEnergiesDistributedFMM(const std::vector<double>& local_masses,
+                                         const std::vector<Position>& local_positions,
+                                         const std::vector<Velocity>& local_velocities,
+                                         double G,
+                                         double& kinetic_energy,
+                                         double& potential_energy,
+                                         double& total_energy,
+                                         double& virial_equilibrium,
+                                         const FmmTree* tree);
 
 #endif // FMM_H

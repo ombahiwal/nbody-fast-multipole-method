@@ -10,6 +10,9 @@
 #include <iomanip>
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
+#include <unordered_map>
+#include <cstring>
 #include "body.h"
 #include "io.h"
 #include "barnes_hut.h"
@@ -21,6 +24,7 @@
 #include "logger.h"
 #include "tinyxml2.h"
 #include "parse_time.h"
+#include "morton.h"
 #include <stdexcept>
 
 namespace fs = std::filesystem;
@@ -85,6 +89,210 @@ void broadcastFmmData(FmmBroadcastData& data, int rank, MPI_Comm comm) {
     MPI_Bcast(data.particle_offsets.data(), leaf_count + 1, MPI_INT, 0, comm);
     MPI_Bcast(data.particles.data(), counts[3], MPI_INT, 0, comm);
 }
+
+struct IntBox {
+    int min_x = 0;
+    int max_x = -1;
+    int min_y = 0;
+    int max_y = -1;
+    int min_z = 0;
+    int max_z = -1;
+    bool empty = true;
+};
+
+int coordToIndex(double coord, double min_coord, double root_size, int dim) {
+    double u = (coord - min_coord) / root_size;
+    if (u < 0.0) {
+        u = 0.0;
+    }
+    if (u >= 1.0) {
+        u = std::nextafter(1.0, 0.0);
+    }
+    int idx = static_cast<int>(u * static_cast<double>(dim));
+    if (idx < 0) {
+        idx = 0;
+    }
+    if (idx >= dim) {
+        idx = dim - 1;
+    }
+    return idx;
+}
+
+IntBox computeIndexBox(const std::vector<Position>& positions,
+                       const Position& min_corner,
+                       double root_size,
+                       int level) {
+    IntBox box;
+    if (positions.empty()) {
+        return box;
+    }
+    int dim = 1 << level;
+    box.empty = false;
+    box.min_x = box.min_y = box.min_z = dim - 1;
+    box.max_x = box.max_y = box.max_z = 0;
+    for (const auto& pos : positions) {
+        int ix = coordToIndex(pos.x, min_corner.x, root_size, dim);
+        int iy = coordToIndex(pos.y, min_corner.y, root_size, dim);
+        int iz = coordToIndex(pos.z, min_corner.z, root_size, dim);
+        box.min_x = std::min(box.min_x, ix);
+        box.min_y = std::min(box.min_y, iy);
+        box.min_z = std::min(box.min_z, iz);
+        box.max_x = std::max(box.max_x, ix);
+        box.max_y = std::max(box.max_y, iy);
+        box.max_z = std::max(box.max_z, iz);
+    }
+    return box;
+}
+
+void expandBox(IntBox& box, int halo, int dim) {
+    if (box.empty) {
+        return;
+    }
+    box.min_x = std::max(0, box.min_x - halo);
+    box.min_y = std::max(0, box.min_y - halo);
+    box.min_z = std::max(0, box.min_z - halo);
+    box.max_x = std::min(dim - 1, box.max_x + halo);
+    box.max_y = std::min(dim - 1, box.max_y + halo);
+    box.max_z = std::min(dim - 1, box.max_z + halo);
+}
+
+bool indexInBox(int ix, int iy, int iz, const IntBox& box) {
+    if (box.empty) {
+        return false;
+    }
+    return ix >= box.min_x && ix <= box.max_x &&
+           iy >= box.min_y && iy <= box.max_y &&
+           iz >= box.min_z && iz <= box.max_z;
+}
+
+struct Bounds {
+    Position min_corner{};
+    double root_size = 1.0;
+};
+
+Bounds computeGlobalBoundsMPI(const std::vector<Position>& local_positions, MPI_Comm comm) {
+    double local_min[3] = {std::numeric_limits<double>::max(),
+                           std::numeric_limits<double>::max(),
+                           std::numeric_limits<double>::max()};
+    double local_max[3] = {std::numeric_limits<double>::lowest(),
+                           std::numeric_limits<double>::lowest(),
+                           std::numeric_limits<double>::lowest()};
+
+    for (const auto& pos : local_positions) {
+        local_min[0] = std::min(local_min[0], pos.x);
+        local_min[1] = std::min(local_min[1], pos.y);
+        local_min[2] = std::min(local_min[2], pos.z);
+        local_max[0] = std::max(local_max[0], pos.x);
+        local_max[1] = std::max(local_max[1], pos.y);
+        local_max[2] = std::max(local_max[2], pos.z);
+    }
+
+    double global_min[3];
+    double global_max[3];
+    MPI_Allreduce(local_min, global_min, 3, MPI_DOUBLE, MPI_MIN, comm);
+    MPI_Allreduce(local_max, global_max, 3, MPI_DOUBLE, MPI_MAX, comm);
+
+    double size_x = global_max[0] - global_min[0];
+    double size_y = global_max[1] - global_min[1];
+    double size_z = global_max[2] - global_min[2];
+    double size = std::max({size_x, size_y, size_z});
+    if (size <= 0.0) {
+        size = 1e-6;
+    }
+    size *= 1.0001;
+
+    Bounds out;
+    out.root_size = size;
+    out.min_corner = Position{
+        0.5 * (global_min[0] + global_max[0]) - 0.5 * size,
+        0.5 * (global_min[1] + global_max[1]) - 0.5 * size,
+        0.5 * (global_min[2] + global_max[2]) - 0.5 * size
+    };
+    return out;
+}
+
+int computeLeafLevel(int global_n, int max_leaf, int max_depth) {
+    if (max_depth >= 0) {
+        return max_depth;
+    }
+    if (global_n <= std::max(1, max_leaf)) {
+        return 0;
+    }
+    double ratio = static_cast<double>(global_n) / static_cast<double>(std::max(1, max_leaf));
+    int level = static_cast<int>(std::ceil(std::log(ratio) / std::log(8.0)));
+    return std::max(0, level);
+}
+
+int choosePartitionLevel(int leaf_level, int size) {
+    if (leaf_level <= 1 || size <= 1) {
+        return 0;
+    }
+    int level = 0;
+    long long cells = 1;
+    long long target = static_cast<long long>(size) * 2;
+    while (cells < target && level < leaf_level) {
+        ++level;
+        cells *= 8;
+    }
+    level = std::max(1, std::min(level, leaf_level - 1));
+    return level;
+}
+
+std::vector<uint64_t> computeMortonSplitters(const std::vector<uint64_t>& local_keys,
+                                             int size,
+                                             MPI_Comm comm) {
+    const int oversample = 4;
+    std::vector<uint64_t> samples;
+    int local_n = static_cast<int>(local_keys.size());
+    int sample_count = std::min(local_n, oversample * std::max(1, size - 1));
+    samples.reserve(sample_count);
+    if (local_n > 0 && sample_count > 0) {
+        for (int i = 1; i <= sample_count; ++i) {
+            int idx = static_cast<int>((static_cast<long long>(i) * local_n) / (sample_count + 1));
+            if (idx >= 0 && idx < local_n) {
+                samples.push_back(local_keys[static_cast<size_t>(idx)]);
+            }
+        }
+    }
+
+    int local_samples = static_cast<int>(samples.size());
+    std::vector<int> recvcounts(size, 0);
+    MPI_Gather(&local_samples, 1, MPI_INT, recvcounts.data(), 1, MPI_INT, 0, comm);
+
+    int rank = 0;
+    MPI_Comm_rank(comm, &rank);
+    std::vector<int> displs(size, 0);
+    int total_samples = 0;
+    if (rank == 0) {
+        for (int i = 0; i < size; ++i) {
+            displs[i] = total_samples;
+            total_samples += recvcounts[i];
+        }
+    }
+
+    std::vector<uint64_t> all_samples;
+    if (rank == 0) {
+        all_samples.resize(static_cast<size_t>(total_samples));
+    }
+    MPI_Gatherv(samples.data(), local_samples, MPI_UINT64_T,
+                all_samples.data(), recvcounts.data(), displs.data(),
+                MPI_UINT64_T, 0, comm);
+
+    std::vector<uint64_t> splitters(std::max(0, size - 1), 0);
+    if (rank == 0 && total_samples > 0) {
+        std::sort(all_samples.begin(), all_samples.end());
+        for (int i = 1; i < size; ++i) {
+            int idx = static_cast<int>((static_cast<long long>(i) * total_samples) / size);
+            if (idx >= total_samples) {
+                idx = total_samples - 1;
+            }
+            splitters[static_cast<size_t>(i - 1)] = all_samples[static_cast<size_t>(idx)];
+        }
+    }
+
+    MPI_Bcast(splitters.data(), static_cast<int>(splitters.size()), MPI_UINT64_T, 0, comm);
+    return splitters;
+}
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -134,6 +342,7 @@ int main(int argc, char* argv[]) {
     int fmm_order = 3;            // FMM expansion order
     int fmm_leaf = 100;           // FMM max bodies per leaf
     int fmm_depth = -1;           // FMM fixed depth override (-1 = auto)
+    bool fmm_adaptive = false;    // Enable adaptive FMM octree
 
     std::string dt_str;
     std::string t_end_str;
@@ -157,6 +366,7 @@ int main(int argc, char* argv[]) {
             ("fmm-p", "fmm expansion order", cxxopts::value<int>()->default_value("3"))
             ("fmm-leaf", "fmm max bodies per leaf", cxxopts::value<int>()->default_value("100"))
             ("fmm-depth", "fmm fixed depth override (-1 = auto)", cxxopts::value<int>()->default_value("-1"))
+            ("fmm-adaptive", "enable adaptive FMM octree (experimental)", cxxopts::value<bool>()->default_value("false"))
             ("s,softening", "softening parameter", cxxopts::value<double>()->default_value("1e-11"))
             ("b,bodies", "number of bodies to simulate", cxxopts::value<int>()->default_value("-1"))
             ("log", "enable logging")
@@ -201,6 +411,7 @@ int main(int argc, char* argv[]) {
         fmm_order = result["fmm-p"].as<int>();
         fmm_leaf = result["fmm-leaf"].as<int>();
         fmm_depth = result["fmm-depth"].as<int>();
+        fmm_adaptive = result["fmm-adaptive"].as<bool>();
         softening = result["softening"].as<double>();
         body_count = result["bodies"].as<int>();
 
@@ -309,6 +520,7 @@ int main(int argc, char* argv[]) {
     fmm_params.order = fmm_order;
     fmm_params.max_leaf_bodies = fmm_leaf;
     fmm_params.max_depth = fmm_depth;
+    fmm_params.adaptive = fmm_adaptive;
     fmm_params.softening = softening;
 
     if (method == "bh") {
@@ -452,6 +664,11 @@ int main(int argc, char* argv[]) {
 
     LOG(rank, "process " << rank << " received " << local_n << " bodies starting at index " << displs[rank]);
 
+    std::vector<int> local_ids(local_n);
+    for (int i = 0; i < local_n; ++i) {
+        local_ids[i] = displs[rank] + i;
+    }
+
     auto simulation_start = MPI_Wtime(); // start simulation timing
 
     double t = 0.0;      // current simulation time in days
@@ -459,30 +676,415 @@ int main(int argc, char* argv[]) {
     int vs_counter = 0;  // visualization counter
 
     std::vector<Acceleration> local_accelerations(local_n);
+    std::vector<double> fmm_eval_masses;
+    std::vector<Position> fmm_eval_positions;
 
     auto compute_fmm_accelerations = [&]() {
-        if (size > 1) {
-            if (rank == 0) {
-                buildFmmBroadcastData(masses, positions, fmm_params, fmm_bcast);
-            }
-            broadcastFmmData(fmm_bcast, rank, MPI_COMM_WORLD);
-            evaluateFmmBroadcastAccelerations(fmm_bcast, masses, positions, local_positions,
-                                              local_accelerations, G);
-        } else {
+        if (size <= 1) {
+            positions = local_positions;
             computeAccelerationsFMM(masses, positions, local_masses, local_positions, local_accelerations,
                                     G, fmm_tree, fmm_params);
+            return;
         }
+
+        constexpr int kMaxAutoDepth = 10;
+        constexpr int kMaxHardDepth = 20;
+        const int global_n = num_bodies;
+
+        Bounds bounds = computeGlobalBoundsMPI(local_positions, MPI_COMM_WORLD);
+        int leaf_level = computeLeafLevel(global_n, fmm_leaf, fmm_depth);
+        if (fmm_depth < 0) {
+            leaf_level = std::min(leaf_level, kMaxHardDepth);
+        }
+        int partition_level = 0;
+
+        int iter_guard = 0;
+        while (true) {
+            partition_level = choosePartitionLevel(leaf_level, size);
+            if (partition_level == 0 && size > 1) {
+                partition_level = 1;
+            }
+            if (partition_level == 0) {
+                std::vector<int> gather_counts(size, 0);
+                MPI_Allgather(&local_n, 1, MPI_INT, gather_counts.data(), 1, MPI_INT, MPI_COMM_WORLD);
+                std::vector<int> gather_displs(size, 0);
+                int total_gather = 0;
+                for (int r = 0; r < size; ++r) {
+                    gather_displs[r] = total_gather;
+                    total_gather += gather_counts[r];
+                }
+                masses.resize(total_gather);
+                positions.resize(total_gather);
+                MPI_Allgatherv(local_masses.data(), local_n, MPI_DOUBLE,
+                               masses.data(), gather_counts.data(), gather_displs.data(), MPI_DOUBLE,
+                               MPI_COMM_WORLD);
+                MPI_Allgatherv(local_positions.data(), local_n, MPI_VECTOR,
+                               positions.data(), gather_counts.data(), gather_displs.data(), MPI_VECTOR,
+                               MPI_COMM_WORLD);
+                if (rank == 0) {
+                    buildFmmBroadcastData(masses, positions, fmm_params, fmm_bcast);
+                }
+                broadcastFmmData(fmm_bcast, rank, MPI_COMM_WORLD);
+                evaluateFmmBroadcastAccelerations(fmm_bcast, masses, positions, local_positions,
+                                                  local_accelerations, G);
+                return;
+            }
+
+            const int dim_part = 1 << partition_level;
+            std::vector<uint64_t> keys(local_n, 0);
+            for (int i = 0; i < local_n; ++i) {
+                int ix = coordToIndex(local_positions[i].x, bounds.min_corner.x, bounds.root_size, dim_part);
+                int iy = coordToIndex(local_positions[i].y, bounds.min_corner.y, bounds.root_size, dim_part);
+                int iz = coordToIndex(local_positions[i].z, bounds.min_corner.z, bounds.root_size, dim_part);
+                keys[static_cast<size_t>(i)] = mortonEncode3D(static_cast<uint32_t>(ix),
+                                                             static_cast<uint32_t>(iy),
+                                                             static_cast<uint32_t>(iz));
+            }
+
+            std::vector<uint64_t> sorted_keys = keys;
+            std::sort(sorted_keys.begin(), sorted_keys.end());
+            std::vector<uint64_t> splitters = computeMortonSplitters(sorted_keys, size, MPI_COMM_WORLD);
+
+            std::vector<int> sendcounts(size, 0);
+            std::vector<int> destinations(local_n, 0);
+            for (int i = 0; i < local_n; ++i) {
+                auto it = std::upper_bound(splitters.begin(), splitters.end(), keys[static_cast<size_t>(i)]);
+                int dest = static_cast<int>(it - splitters.begin());
+                destinations[i] = dest;
+                sendcounts[dest] += 1;
+            }
+
+            std::vector<int> sdispls(size, 0);
+            int total_send = 0;
+            for (int r = 0; r < size; ++r) {
+                sdispls[r] = total_send;
+                total_send += sendcounts[r];
+            }
+
+            std::vector<double> send_masses(total_send);
+            std::vector<Position> send_positions(total_send);
+            std::vector<Velocity> send_velocities(total_send);
+            std::vector<int> send_orbits(total_send);
+            std::vector<int> send_ids(total_send);
+            std::vector<char> send_names(static_cast<size_t>(total_send) * static_cast<size_t>(chunk_size), '\0');
+
+            std::vector<int> cursors = sdispls;
+            for (int i = 0; i < local_n; ++i) {
+                int dest = destinations[i];
+                int idx = cursors[dest]++;
+                send_masses[idx] = local_masses[i];
+                send_positions[idx] = local_positions[i];
+                send_velocities[idx] = local_velocities[i];
+                send_orbits[idx] = local_orbit_classes[i];
+                send_ids[idx] = local_ids[i];
+                const std::string& name = local_names[i];
+                size_t offset = static_cast<size_t>(idx) * static_cast<size_t>(chunk_size);
+                size_t copy_len = std::min(name.size(), static_cast<size_t>(chunk_size - 1));
+                std::memcpy(send_names.data() + offset, name.c_str(), copy_len);
+                send_names[offset + copy_len] = '\0';
+            }
+
+            std::vector<int> recvcounts(size, 0);
+            MPI_Alltoall(sendcounts.data(), 1, MPI_INT, recvcounts.data(), 1, MPI_INT, MPI_COMM_WORLD);
+
+            std::vector<int> rdispls(size, 0);
+            int total_recv = 0;
+            for (int r = 0; r < size; ++r) {
+                rdispls[r] = total_recv;
+                total_recv += recvcounts[r];
+            }
+
+            std::vector<double> recv_masses(total_recv);
+            std::vector<Position> recv_positions(total_recv);
+            std::vector<Velocity> recv_velocities(total_recv);
+            std::vector<int> recv_orbits(total_recv);
+            std::vector<int> recv_ids(total_recv);
+            std::vector<char> recv_names(static_cast<size_t>(total_recv) * static_cast<size_t>(chunk_size), '\0');
+
+            MPI_Alltoallv(send_masses.data(), sendcounts.data(), sdispls.data(), MPI_DOUBLE,
+                          recv_masses.data(), recvcounts.data(), rdispls.data(), MPI_DOUBLE, MPI_COMM_WORLD);
+            MPI_Alltoallv(send_positions.data(), sendcounts.data(), sdispls.data(), MPI_VECTOR,
+                          recv_positions.data(), recvcounts.data(), rdispls.data(), MPI_VECTOR, MPI_COMM_WORLD);
+            MPI_Alltoallv(send_velocities.data(), sendcounts.data(), sdispls.data(), MPI_VECTOR,
+                          recv_velocities.data(), recvcounts.data(), rdispls.data(), MPI_VECTOR, MPI_COMM_WORLD);
+            MPI_Alltoallv(send_orbits.data(), sendcounts.data(), sdispls.data(), MPI_INT,
+                          recv_orbits.data(), recvcounts.data(), rdispls.data(), MPI_INT, MPI_COMM_WORLD);
+            MPI_Alltoallv(send_ids.data(), sendcounts.data(), sdispls.data(), MPI_INT,
+                          recv_ids.data(), recvcounts.data(), rdispls.data(), MPI_INT, MPI_COMM_WORLD);
+
+            std::vector<int> name_sendcounts(size, 0);
+            std::vector<int> name_sdispls(size, 0);
+            std::vector<int> name_recvcounts(size, 0);
+            std::vector<int> name_rdispls(size, 0);
+            for (int r = 0; r < size; ++r) {
+                name_sendcounts[r] = sendcounts[r] * chunk_size;
+                name_sdispls[r] = sdispls[r] * chunk_size;
+                name_recvcounts[r] = recvcounts[r] * chunk_size;
+                name_rdispls[r] = rdispls[r] * chunk_size;
+            }
+
+            MPI_Alltoallv(send_names.data(), name_sendcounts.data(), name_sdispls.data(), MPI_CHAR,
+                          recv_names.data(), name_recvcounts.data(), name_rdispls.data(), MPI_CHAR, MPI_COMM_WORLD);
+
+            local_n = total_recv;
+            local_masses = std::move(recv_masses);
+            local_positions = std::move(recv_positions);
+            local_velocities = std::move(recv_velocities);
+            local_orbit_classes = std::move(recv_orbits);
+            local_ids = std::move(recv_ids);
+
+            local_names.assign(local_n, "");
+            for (int i = 0; i < local_n; ++i) {
+                local_names[i] = std::string(&recv_names[static_cast<size_t>(i) * static_cast<size_t>(chunk_size)]);
+            }
+
+            local_accelerations.assign(local_n, Acceleration{0.0, 0.0, 0.0});
+
+            int dim_leaf = 1 << leaf_level;
+            std::unordered_map<int, int> counts;
+            counts.reserve(static_cast<size_t>(local_n));
+            int local_max = 0;
+            for (int i = 0; i < local_n; ++i) {
+                int ix = coordToIndex(local_positions[i].x, bounds.min_corner.x, bounds.root_size, dim_leaf);
+                int iy = coordToIndex(local_positions[i].y, bounds.min_corner.y, bounds.root_size, dim_leaf);
+                int iz = coordToIndex(local_positions[i].z, bounds.min_corner.z, bounds.root_size, dim_leaf);
+                int key = (ix * dim_leaf + iy) * dim_leaf + iz;
+                int count = ++counts[key];
+                if (count > local_max) {
+                    local_max = count;
+                }
+            }
+
+            int global_max = 0;
+            MPI_Allreduce(&local_max, &global_max, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
+
+            if (fmm_depth >= 0 || global_max <= fmm_leaf || leaf_level >= kMaxHardDepth) {
+                break;
+            }
+
+            ++leaf_level;
+            ++iter_guard;
+            if (iter_guard > (kMaxHardDepth + 2)) {
+                break;
+            }
+        }
+
+        IntBox local_leaf_box = computeIndexBox(local_positions, bounds.min_corner, bounds.root_size, leaf_level);
+        int box_send[7] = {local_leaf_box.min_x, local_leaf_box.max_x,
+                           local_leaf_box.min_y, local_leaf_box.max_y,
+                           local_leaf_box.min_z, local_leaf_box.max_z,
+                           local_leaf_box.empty ? 1 : 0};
+        std::vector<int> all_boxes(static_cast<size_t>(size) * 7u, 0);
+        MPI_Allgather(box_send, 7, MPI_INT, all_boxes.data(), 7, MPI_INT, MPI_COMM_WORLD);
+
+        std::vector<IntBox> leaf_boxes(size);
+        for (int r = 0; r < size; ++r) {
+            IntBox box;
+            box.min_x = all_boxes[static_cast<size_t>(r) * 7u];
+            box.max_x = all_boxes[static_cast<size_t>(r) * 7u + 1u];
+            box.min_y = all_boxes[static_cast<size_t>(r) * 7u + 2u];
+            box.max_y = all_boxes[static_cast<size_t>(r) * 7u + 3u];
+            box.min_z = all_boxes[static_cast<size_t>(r) * 7u + 4u];
+            box.max_z = all_boxes[static_cast<size_t>(r) * 7u + 5u];
+            box.empty = all_boxes[static_cast<size_t>(r) * 7u + 6u] != 0;
+            leaf_boxes[r] = box;
+        }
+
+        const int dim_leaf = 1 << leaf_level;
+        std::vector<IntBox> halo_boxes = leaf_boxes;
+        for (int r = 0; r < size; ++r) {
+            expandBox(halo_boxes[r], 1, dim_leaf);
+        }
+
+        std::vector<int> ghost_sendcounts(size, 0);
+        std::vector<int> ghost_dest(local_n, 0);
+        std::vector<int> leaf_ix(local_n, 0);
+        std::vector<int> leaf_iy(local_n, 0);
+        std::vector<int> leaf_iz(local_n, 0);
+        for (int i = 0; i < local_n; ++i) {
+            leaf_ix[i] = coordToIndex(local_positions[i].x, bounds.min_corner.x, bounds.root_size, dim_leaf);
+            leaf_iy[i] = coordToIndex(local_positions[i].y, bounds.min_corner.y, bounds.root_size, dim_leaf);
+            leaf_iz[i] = coordToIndex(local_positions[i].z, bounds.min_corner.z, bounds.root_size, dim_leaf);
+        }
+
+        std::vector<std::vector<int>> ghost_lists(size);
+        for (int i = 0; i < local_n; ++i) {
+            for (int r = 0; r < size; ++r) {
+                if (r == rank) {
+                    continue;
+                }
+                if (indexInBox(leaf_ix[i], leaf_iy[i], leaf_iz[i], halo_boxes[r])) {
+                    ghost_lists[r].push_back(i);
+                }
+            }
+        }
+
+        for (int r = 0; r < size; ++r) {
+            ghost_sendcounts[r] = static_cast<int>(ghost_lists[r].size());
+        }
+
+        std::vector<int> ghost_sdispls(size, 0);
+        int ghost_total_send = 0;
+        for (int r = 0; r < size; ++r) {
+            ghost_sdispls[r] = ghost_total_send;
+            ghost_total_send += ghost_sendcounts[r];
+        }
+
+        std::vector<double> ghost_send_masses(ghost_total_send);
+        std::vector<Position> ghost_send_positions(ghost_total_send);
+        std::vector<int> ghost_cursor = ghost_sdispls;
+        for (int r = 0; r < size; ++r) {
+            for (int idx : ghost_lists[r]) {
+                int pos = ghost_cursor[r]++;
+                ghost_send_masses[pos] = local_masses[idx];
+                ghost_send_positions[pos] = local_positions[idx];
+            }
+        }
+
+        std::vector<int> ghost_recvcounts(size, 0);
+        MPI_Alltoall(ghost_sendcounts.data(), 1, MPI_INT, ghost_recvcounts.data(), 1, MPI_INT, MPI_COMM_WORLD);
+
+        std::vector<int> ghost_rdispls(size, 0);
+        int ghost_total_recv = 0;
+        for (int r = 0; r < size; ++r) {
+            ghost_rdispls[r] = ghost_total_recv;
+            ghost_total_recv += ghost_recvcounts[r];
+        }
+
+        std::vector<double> ghost_recv_masses(ghost_total_recv);
+        std::vector<Position> ghost_recv_positions(ghost_total_recv);
+
+        MPI_Alltoallv(ghost_send_masses.data(), ghost_sendcounts.data(), ghost_sdispls.data(), MPI_DOUBLE,
+                      ghost_recv_masses.data(), ghost_recvcounts.data(), ghost_rdispls.data(), MPI_DOUBLE, MPI_COMM_WORLD);
+        MPI_Alltoallv(ghost_send_positions.data(), ghost_sendcounts.data(), ghost_sdispls.data(), MPI_VECTOR,
+                      ghost_recv_positions.data(), ghost_recvcounts.data(), ghost_rdispls.data(), MPI_VECTOR, MPI_COMM_WORLD);
+
+        fmm_eval_masses = local_masses;
+        fmm_eval_positions = local_positions;
+        fmm_eval_masses.insert(fmm_eval_masses.end(), ghost_recv_masses.begin(), ghost_recv_masses.end());
+        fmm_eval_positions.insert(fmm_eval_positions.end(), ghost_recv_positions.begin(), ghost_recv_positions.end());
+
+        FmmParameters dist_params = fmm_params;
+        dist_params.max_depth = fmm_depth;
+        dist_params.use_fixed_root = true;
+        dist_params.root_min = bounds.min_corner;
+        dist_params.root_size = bounds.root_size;
+        dist_params.dense_level = partition_level;
+
+        destroyFmmTree(fmm_tree);
+        fmm_tree = buildFmmTreeDistributed(fmm_eval_masses, fmm_eval_positions,
+                                           static_cast<size_t>(local_n), dist_params);
+
+        std::vector<double> dense_coeffs;
+        exportFmmDenseMultipoles(fmm_tree, partition_level, dense_coeffs);
+        if (!dense_coeffs.empty()) {
+            std::vector<double> global_dense = dense_coeffs;
+            MPI_Allreduce(dense_coeffs.data(), global_dense.data(),
+                          static_cast<int>(dense_coeffs.size()), MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+            importFmmDenseMultipoles(fmm_tree, partition_level, global_dense);
+        }
+
+        const int ncoeff = (fmm_order + 1) * (fmm_order + 2) * (fmm_order + 3) / 6;
+        for (int level = partition_level + 1; level <= leaf_level; ++level) {
+            int dim = 1 << level;
+            int shift = leaf_level - level;
+            std::vector<IntBox> level_boxes(size);
+            for (int r = 0; r < size; ++r) {
+                IntBox box = leaf_boxes[r];
+                if (box.empty) {
+                    level_boxes[r] = box;
+                    continue;
+                }
+                box.min_x >>= shift;
+                box.max_x >>= shift;
+                box.min_y >>= shift;
+                box.max_y >>= shift;
+                box.min_z >>= shift;
+                box.max_z >>= shift;
+                expandBox(box, 3, dim);
+                level_boxes[r] = box;
+            }
+
+            std::vector<std::vector<int>> send_keys(size);
+            std::vector<std::vector<double>> send_coeffs(size);
+            for (int r = 0; r < size; ++r) {
+                if (r == rank || level_boxes[r].empty) {
+                    continue;
+                }
+                exportFmmMultipolesInBox(fmm_tree, level,
+                                         level_boxes[r].min_x, level_boxes[r].max_x,
+                                         level_boxes[r].min_y, level_boxes[r].max_y,
+                                         level_boxes[r].min_z, level_boxes[r].max_z,
+                                         send_keys[r], send_coeffs[r]);
+            }
+
+            std::vector<int> mp_sendcounts(size, 0);
+            std::vector<int> mp_sendcounts_coeff(size, 0);
+            for (int r = 0; r < size; ++r) {
+                mp_sendcounts[r] = static_cast<int>(send_keys[r].size());
+                mp_sendcounts_coeff[r] = mp_sendcounts[r] * ncoeff;
+            }
+
+            std::vector<int> mp_recvcounts(size, 0);
+            std::vector<int> mp_recvcounts_coeff(size, 0);
+            MPI_Alltoall(mp_sendcounts.data(), 1, MPI_INT, mp_recvcounts.data(), 1, MPI_INT, MPI_COMM_WORLD);
+            MPI_Alltoall(mp_sendcounts_coeff.data(), 1, MPI_INT, mp_recvcounts_coeff.data(), 1, MPI_INT, MPI_COMM_WORLD);
+
+            std::vector<int> mp_sdispls(size, 0);
+            std::vector<int> mp_sdispls_coeff(size, 0);
+            std::vector<int> mp_rdispls(size, 0);
+            std::vector<int> mp_rdispls_coeff(size, 0);
+            int mp_total_send = 0;
+            int mp_total_send_coeff = 0;
+            int mp_total_recv = 0;
+            int mp_total_recv_coeff = 0;
+            for (int r = 0; r < size; ++r) {
+                mp_sdispls[r] = mp_total_send;
+                mp_sdispls_coeff[r] = mp_total_send_coeff;
+                mp_rdispls[r] = mp_total_recv;
+                mp_rdispls_coeff[r] = mp_total_recv_coeff;
+                mp_total_send += mp_sendcounts[r];
+                mp_total_send_coeff += mp_sendcounts_coeff[r];
+                mp_total_recv += mp_recvcounts[r];
+                mp_total_recv_coeff += mp_recvcounts_coeff[r];
+            }
+
+            std::vector<int> send_keys_flat(mp_total_send);
+            std::vector<double> send_coeffs_flat(mp_total_send_coeff);
+            for (int r = 0; r < size; ++r) {
+                if (send_keys[r].empty()) {
+                    continue;
+                }
+                std::copy(send_keys[r].begin(), send_keys[r].end(),
+                          send_keys_flat.begin() + mp_sdispls[r]);
+                std::copy(send_coeffs[r].begin(), send_coeffs[r].end(),
+                          send_coeffs_flat.begin() + mp_sdispls_coeff[r]);
+            }
+
+            std::vector<int> recv_keys_flat(mp_total_recv);
+            std::vector<double> recv_coeffs_flat(mp_total_recv_coeff);
+            MPI_Alltoallv(send_keys_flat.data(), mp_sendcounts.data(), mp_sdispls.data(), MPI_INT,
+                          recv_keys_flat.data(), mp_recvcounts.data(), mp_rdispls.data(), MPI_INT, MPI_COMM_WORLD);
+            MPI_Alltoallv(send_coeffs_flat.data(), mp_sendcounts_coeff.data(), mp_sdispls_coeff.data(), MPI_DOUBLE,
+                          recv_coeffs_flat.data(), mp_recvcounts_coeff.data(), mp_rdispls_coeff.data(), MPI_DOUBLE, MPI_COMM_WORLD);
+
+            if (!recv_keys_flat.empty()) {
+                importFmmMultipolesByKey(fmm_tree, level, recv_keys_flat, recv_coeffs_flat);
+            }
+        }
+
+        recomputeFmmLocals(fmm_tree);
+        evaluateFmmTreeAccelerations(fmm_tree, local_positions, local_accelerations, G);
     };
 
     auto compute_fmm_energies = [&](double& kinetic, double& potential, double& total, double& virial) {
-        if (size > 1) {
-            computeGlobalEnergiesParallelFMMBroadcast(fmm_bcast, masses, positions, local_positions,
-                                                      local_velocities, G, rank, size, displs,
-                                                      sendcounts, local_n, kinetic, potential, total, virial);
-        } else {
+        if (size <= 1) {
             computeGlobalEnergiesParallelFMM(masses, positions, local_positions, local_velocities, G,
                                              rank, size, displs, sendcounts, local_n,
                                              kinetic, potential, total, virial, fmm_tree, fmm_params.softening);
+        } else {
+            computeGlobalEnergiesDistributedFMM(local_masses, local_positions, local_velocities, G,
+                                                kinetic, potential, total, virial, fmm_tree);
         }
     };
 
@@ -523,11 +1125,10 @@ int main(int argc, char* argv[]) {
             compute_fmm_energies(kinetic_energy, potential_energy, total_energy, virial_equilibrium);
         }
 
-        int body_id_offset = displs[rank];
         writeVTPFile(rank, vs_counter,
                      local_masses, local_positions, local_velocities,
                      local_accelerations, local_names, local_orbit_classes,
-                     body_id_offset,
+                     local_ids,
                      kinetic_energy, potential_energy, total_energy, virial_equilibrium,
                      vs_dir);
 
@@ -554,12 +1155,10 @@ int main(int argc, char* argv[]) {
         step++;
 
         // gather updated positions from all processes for next acceleration calculation
-        MPI_Allgatherv(local_positions.data(), local_n, MPI_VECTOR,
-                       positions.data(), sendcounts.data(), displs.data(), MPI_VECTOR,
-                       MPI_COMM_WORLD);
-
-        // compute new accelerations based on updated positions
         if (method == "bh") {
+            MPI_Allgatherv(local_positions.data(), local_n, MPI_VECTOR,
+                           positions.data(), sendcounts.data(), displs.data(), MPI_VECTOR,
+                           MPI_COMM_WORLD);
             computeAccelerations(masses, positions, local_masses, local_positions, local_accelerations,
                                  G, theta, softening, octree_root, octree_pool);
         } else {
@@ -584,10 +1183,12 @@ int main(int argc, char* argv[]) {
     auto simulation_end = MPI_Wtime(); // end simulation timing
     LOG(0, "simulation completed.");
 
-    // Gather final velocities from all processes for final state saving
-    MPI_Allgatherv(local_velocities.data(), local_n, MPI_VECTOR,
-                   velocities.data(), sendcounts.data(), displs.data(), MPI_VECTOR,
-                   MPI_COMM_WORLD);
+    // Gather final velocities from all processes for final state saving (BH uses global layout)
+    if (method == "bh") {
+        MPI_Allgatherv(local_velocities.data(), local_n, MPI_VECTOR,
+                       velocities.data(), sendcounts.data(), displs.data(), MPI_VECTOR,
+                       MPI_COMM_WORLD);
+    }
 
     // Compute summed position components (slides metric) using MPI reduction
     double local_sum_x = 0.0, local_sum_y = 0.0, local_sum_z = 0.0;
@@ -634,6 +1235,85 @@ int main(int argc, char* argv[]) {
         octree_pool = nullptr;
     } else {
         destroyFmmTree(fmm_tree);
+    }
+
+    if (method == "fmm" && write_final_csv) {
+        std::vector<int> gather_counts(size, 0);
+        MPI_Allgather(&local_n, 1, MPI_INT, gather_counts.data(), 1, MPI_INT, MPI_COMM_WORLD);
+        std::vector<int> gather_displs(size, 0);
+        int total_gather = 0;
+        for (int r = 0; r < size; ++r) {
+            gather_displs[r] = total_gather;
+            total_gather += gather_counts[r];
+        }
+
+        std::vector<double> all_masses;
+        std::vector<Position> all_positions;
+        std::vector<Velocity> all_velocities;
+        std::vector<int> all_ids;
+        std::vector<char> all_names;
+        std::vector<char> local_name_buffer_gather(static_cast<size_t>(local_n) * static_cast<size_t>(chunk_size), '\0');
+        for (int i = 0; i < local_n; ++i) {
+            size_t offset = static_cast<size_t>(i) * static_cast<size_t>(chunk_size);
+            const std::string& nm = local_names[i];
+            size_t len = std::min(nm.size(), static_cast<size_t>(chunk_size - 1));
+            std::memcpy(local_name_buffer_gather.data() + offset, nm.c_str(), len);
+            local_name_buffer_gather[offset + len] = '\0';
+        }
+
+        if (rank == 0) {
+            all_masses.resize(total_gather);
+            all_positions.resize(total_gather);
+            all_velocities.resize(total_gather);
+            all_ids.resize(total_gather);
+            all_names.resize(static_cast<size_t>(total_gather) * static_cast<size_t>(chunk_size), '\0');
+        }
+
+        double* masses_recv = (rank == 0) ? all_masses.data() : nullptr;
+        Position* pos_recv = (rank == 0) ? all_positions.data() : nullptr;
+        Velocity* vel_recv = (rank == 0) ? all_velocities.data() : nullptr;
+        int* ids_recv = (rank == 0) ? all_ids.data() : nullptr;
+
+        MPI_Gatherv(local_masses.data(), local_n, MPI_DOUBLE,
+                    masses_recv, gather_counts.data(), gather_displs.data(), MPI_DOUBLE,
+                    0, MPI_COMM_WORLD);
+        MPI_Gatherv(local_positions.data(), local_n, MPI_VECTOR,
+                    pos_recv, gather_counts.data(), gather_displs.data(), MPI_VECTOR,
+                    0, MPI_COMM_WORLD);
+        MPI_Gatherv(local_velocities.data(), local_n, MPI_VECTOR,
+                    vel_recv, gather_counts.data(), gather_displs.data(), MPI_VECTOR,
+                    0, MPI_COMM_WORLD);
+        MPI_Gatherv(local_ids.data(), local_n, MPI_INT,
+                    ids_recv, gather_counts.data(), gather_displs.data(), MPI_INT,
+                    0, MPI_COMM_WORLD);
+
+        std::vector<int> name_counts(size, 0);
+        std::vector<int> name_displs(size, 0);
+        for (int r = 0; r < size; ++r) {
+            name_counts[r] = gather_counts[r] * chunk_size;
+            name_displs[r] = gather_displs[r] * chunk_size;
+        }
+        char* names_recv = (rank == 0) ? all_names.data() : nullptr;
+        MPI_Gatherv(local_name_buffer_gather.data(), local_n * chunk_size, MPI_CHAR,
+                    names_recv, name_counts.data(), name_displs.data(), MPI_CHAR,
+                    0, MPI_COMM_WORLD);
+
+        if (rank == 0) {
+            masses.assign(num_bodies, 0.0);
+            positions.assign(num_bodies, Position{});
+            velocities.assign(num_bodies, Velocity{});
+            names.assign(num_bodies, "");
+            for (int i = 0; i < total_gather; ++i) {
+                int id = all_ids[i];
+                if (id < 0 || id >= num_bodies) {
+                    continue;
+                }
+                masses[id] = all_masses[i];
+                positions[id] = all_positions[i];
+                velocities[id] = all_velocities[i];
+                names[id] = std::string(&all_names[static_cast<size_t>(i) * static_cast<size_t>(chunk_size)]);
+            }
+        }
     }
 
     // Output timing and energy metrics

@@ -90,12 +90,13 @@ TEST_F(IOTest, WriteVTPFile_ValidFile) {
     std::vector<Acceleration> accelerations = {{0.01, 0.02, 0.03}, {0.04, 0.05, 0.06}};
     std::vector<std::string> names = {"Body1", "Body2"};
     std::vector<int> orbit_classes = {0, 1};
+    std::vector<int> ids = {0, 1};
 
     const std::string output_dir = test_dir;
 
     writeVTPFile(rank, counter, masses, positions, velocities,
                  accelerations, names, orbit_classes,
-                 0, 5.0, -10.0, -5.0, 2.0,
+                 ids, 5.0, -10.0, -5.0, 2.0,
                  output_dir);
 
     const std::string vtp_file = output_dir + "/0/sim.1.vtp";
@@ -164,12 +165,13 @@ TEST_F(IOTest, WriteVTPFile_MultipleRanks) {
     std::vector<Acceleration> accelerations = {{0.01, 0.02, 0.03}};
     std::vector<std::string> names = {"Body1"};
     std::vector<int> orbit_classes = {0};
+    std::vector<int> ids = {42};
 
     const std::string output_dir = test_dir;
 
     writeVTPFile(rank, vs_counter, masses, positions, velocities,
                  accelerations, names, orbit_classes,
-                 0, 5.0, -10.0, -5.0, 2.0,
+                 ids, 5.0, -10.0, -5.0, 2.0,
                  output_dir);
 
     // Should create rank-specific directory
@@ -365,13 +367,14 @@ TEST_F(IOTest, WriteVTPFile_EmptyVectors) {
     std::vector<Acceleration> accelerations;
     std::vector<std::string> names;
     std::vector<int> orbit_classes;
+    std::vector<int> ids;
 
     const std::string output_dir = test_dir;
 
     // writeVTPFile should return early for empty vectors
     writeVTPFile(rank, vs_counter, masses, positions, velocities,
                  accelerations, names, orbit_classes,
-                 0, 5.0, -10.0, -5.0, 2.0,
+                 ids, 5.0, -10.0, -5.0, 2.0,
                  output_dir);
 
     // Should not create file for empty vectors
@@ -388,13 +391,14 @@ TEST_F(IOTest, WriteVTPFile_MismatchedSizes) {
     std::vector<Acceleration> accelerations = {{0.01, 0.02, 0.03}};
     std::vector<std::string> names = {"Body1"};  // Only 1 name
     std::vector<int> orbit_classes = {0, 1};  // 2 classes (mismatch)
+    std::vector<int> ids = {0};
 
     const std::string output_dir = test_dir;
 
     // Should handle gracefully even with mismatched sizes
     writeVTPFile(rank, vs_counter, masses, positions, velocities,
                  accelerations, names, orbit_classes,
-                 0, 5.0, -10.0, -5.0, 2.0,
+                 ids, 5.0, -10.0, -5.0, 2.0,
                  output_dir);
 
     const std::string vtp_file = output_dir + "/0/sim.1.vtp";

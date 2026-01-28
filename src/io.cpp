@@ -152,7 +152,7 @@ void writeVTPFile(int rank, int vs_counter,
                   const std::vector<Acceleration> &local_accelerations,
                   const std::vector<std::string> &local_names,
                   const std::vector<int> &local_orbit_classes,
-                  int body_id_offset,
+                  const std::vector<int> &local_ids,
                   double kinetic_energy,
                   double potential_energy,
                   double total_energy,
@@ -164,9 +164,14 @@ void writeVTPFile(int rank, int vs_counter,
     int numPoints = static_cast<int>(local_masses.size());
     if (numPoints == 0) return;
 
-    std::vector<int> body_ids(numPoints);
-    for (int i = 0; i < numPoints; i++) {
-        body_ids[i] = body_id_offset + i;
+    std::vector<int> body_ids;
+    if (!local_ids.empty() && static_cast<int>(local_ids.size()) == numPoints) {
+        body_ids = local_ids;
+    } else {
+        body_ids.resize(numPoints);
+        for (int i = 0; i < numPoints; i++) {
+            body_ids[i] = i;
+        }
     }
 
     fs::path rank_dir = fs::path(vs_dir) / std::to_string(rank);

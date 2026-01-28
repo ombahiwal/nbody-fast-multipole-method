@@ -137,7 +137,7 @@ else
 fi
 
 # Set OpenMP environment for optimal performance
-export OMP_NUM_THREADS=32
+export OMP_NUM_THREADS=28
 export OMP_PROC_BIND=close
 export OMP_PLACES=cores
 
@@ -146,8 +146,8 @@ echo "Configuration:"
 echo "  Input file:     $INPUT_FILE"
 echo "  Bodies:         $BODY_COUNT"
 echo "  Nodes:          4"
-echo "  Threads/node:   12"
-echo "  Total threads:  128"
+echo "  Threads/node:   28"
+echo "  Total threads:  112"
 echo "  dt:             1h"
 echo "  t_end:          1y"
 echo "  vs:             7d"
@@ -168,7 +168,7 @@ echo "Starting Simulation"
 echo "=============================================================================="
 echo "Command:"
 cat <<EOF
-    srun --export=ALL --exclusive --nodes 4 --ntasks 4 --ntasks-per-node 1 --cpus-per-task 12 ./simulate \
+    srun --export=ALL --exclusive --nodes 4 --ntasks 4 --ntasks-per-node 1 --cpus-per-task 28 ./simulate \
         --file ../$INPUT_FILE \
         --dt 1h \
         --t_end 1y \
@@ -185,7 +185,7 @@ srun --export=ALL --exclusive \
     --nodes 4 \
     --ntasks 4 \
     --ntasks-per-node 1 \
-    --cpus-per-task 12 \
+    --cpus-per-task 28 \
     ./simulate \
     --file "../$INPUT_FILE" \
     --dt 1h \
