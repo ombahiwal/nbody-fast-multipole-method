@@ -9,7 +9,9 @@ struct FmmParameters {
     int order = 3;              // Expansion order (p)
     int max_leaf_bodies = 100;  // Maximum bodies per leaf
     int max_depth = -1;         // Fixed depth override (>=0). -1 = auto uniform depth.
-    bool adaptive = false;      // Enable adaptive octree refinement (experimental).
+    bool adaptive = false;      // Enable adaptive octree refinement (currently disabled).
+    double adaptive_theta = 2.0; // Adaptive MAC threshold (unused; adaptive disabled).
+    int adaptive_max_depth = -1; // Adaptive-only max depth override (unused; adaptive disabled).
     double softening = 1e-11;   // Softening parameter (AU)
     bool use_fixed_root = false;  // Use provided root bounds for distributed runs
     Position root_min{};          // Global min corner when use_fixed_root = true

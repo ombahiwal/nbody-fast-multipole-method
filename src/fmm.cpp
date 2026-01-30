@@ -586,6 +586,8 @@ private:
                params_.max_leaf_bodies == params.max_leaf_bodies &&
                params_.max_depth == params.max_depth &&
                params_.adaptive == params.adaptive &&
+               params_.adaptive_theta == params.adaptive_theta &&
+               params_.adaptive_max_depth == params.adaptive_max_depth &&
                params_.softening == params.softening &&
                params_.use_fixed_root == params.use_fixed_root &&
                params_.root_size == params.root_size &&
@@ -616,12 +618,12 @@ private:
     }
 
     void buildTree(bool defer_locals) {
-        if (params_.adaptive) {
-            std::cerr << "Warning: adaptive FMM local expansions are not supported yet; "
-                         "falling back to uniform tree." << std::endl;
+        adaptive_ = params_.adaptive;
+        if (adaptive_) {
+            std::cerr << "Warning: adaptive FMM disabled; using uniform tree." << std::endl;
+            adaptive_ = false;
             params_.adaptive = false;
         }
-        adaptive_ = params_.adaptive;
         computeBounds(adaptive_);
         if (adaptive_) {
             buildAdaptiveTree();
@@ -1244,6 +1246,7 @@ private:
         leaf_nodes_dirty_ = false;
     }
 
+
     void buildShiftPowers() {
         int ncoeff = static_cast<int>(kernel_.multi.size());
         child_shift_powers_.assign(std::max(0, leaf_level_), {});
@@ -1524,62 +1527,6 @@ private:
                          std::vector<Acceleration>* acc,
                          std::vector<double>* pot,
                          double G) const {
-        if (adaptive_) {
-            bool need_acc = (acc != nullptr);
-            bool need_pot = (pot != nullptr);
-            size_t n = targets.size();
-            if (need_acc) {
-                acc->assign(n, Acceleration{0.0, 0.0, 0.0});
-            }
-            if (need_pot) {
-                pot->assign(n, 0.0);
-            }
-
-            const auto& positions = *positions_;
-            const auto& masses = *masses_;
-            double soft = params_.softening;
-
-            #pragma omp parallel for schedule(static)
-            for (size_t i = 0; i < n; ++i) {
-                double phi = 0.0;
-                double gx = 0.0;
-                double gy = 0.0;
-                double gz = 0.0;
-                const auto& target = targets[i];
-                for (size_t j = 0; j < masses.size(); ++j) {
-                    const auto& src_pos = positions[j];
-                    double rx = src_pos.x - target.x;
-                    double ry = src_pos.y - target.y;
-                    double rz = src_pos.z - target.z;
-                    double dist2 = rx * rx + ry * ry + rz * rz;
-                    if (dist2 < fmm_detail::kTiny) {
-                        continue;
-                    }
-                    dist2 += soft * soft;
-                    double inv = 1.0 / std::sqrt(dist2);
-                    double mass = masses[j];
-                    if (need_pot) {
-                        phi += mass * inv;
-                    }
-                    if (need_acc) {
-                        double inv3 = inv * inv * inv;
-                        gx += -mass * rx * inv3;
-                        gy += -mass * ry * inv3;
-                        gz += -mass * rz * inv3;
-                    }
-                }
-                if (need_acc) {
-                    (*acc)[i].ax = -G * gx;
-                    (*acc)[i].ay = -G * gy;
-                    (*acc)[i].az = -G * gz;
-                }
-                if (need_pot) {
-                    (*pot)[i] = phi;
-                }
-            }
-            return;
-        }
-
         bool need_acc = (acc != nullptr);
         bool need_pot = (pot != nullptr);
         size_t n = targets.size();
@@ -2376,6 +2323,9 @@ void computeGlobalEnergiesDistributedFMM(const std::vector<double>& local_masses
         int size = 1;
         MPI_Comm_rank(MPI_COMM_WORLD, &rank);
         MPI_Comm_size(MPI_COMM_WORLD, &size);
+        if (logging_enabled) {
+            LOG(rank, "FMM_ENERGY_FALLBACK_DIRECT_SUM: distributed tree missing");
+        }
 
         std::vector<int> recvcounts(size, 0);
         int local_count = local_n;

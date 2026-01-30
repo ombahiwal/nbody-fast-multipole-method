@@ -342,7 +342,6 @@ int main(int argc, char* argv[]) {
     int fmm_order = 3;            // FMM expansion order
     int fmm_leaf = 100;           // FMM max bodies per leaf
     int fmm_depth = -1;           // FMM fixed depth override (-1 = auto)
-    bool fmm_adaptive = false;    // Enable adaptive FMM octree
 
     std::string dt_str;
     std::string t_end_str;
@@ -366,7 +365,6 @@ int main(int argc, char* argv[]) {
             ("fmm-p", "fmm expansion order", cxxopts::value<int>()->default_value("3"))
             ("fmm-leaf", "fmm max bodies per leaf", cxxopts::value<int>()->default_value("100"))
             ("fmm-depth", "fmm fixed depth override (-1 = auto)", cxxopts::value<int>()->default_value("-1"))
-            ("fmm-adaptive", "enable adaptive FMM octree (experimental)", cxxopts::value<bool>()->default_value("false"))
             ("s,softening", "softening parameter", cxxopts::value<double>()->default_value("1e-11"))
             ("b,bodies", "number of bodies to simulate", cxxopts::value<int>()->default_value("-1"))
             ("log", "enable logging")
@@ -411,7 +409,6 @@ int main(int argc, char* argv[]) {
         fmm_order = result["fmm-p"].as<int>();
         fmm_leaf = result["fmm-leaf"].as<int>();
         fmm_depth = result["fmm-depth"].as<int>();
-        fmm_adaptive = result["fmm-adaptive"].as<bool>();
         softening = result["softening"].as<double>();
         body_count = result["bodies"].as<int>();
 
@@ -520,7 +517,7 @@ int main(int argc, char* argv[]) {
     fmm_params.order = fmm_order;
     fmm_params.max_leaf_bodies = fmm_leaf;
     fmm_params.max_depth = fmm_depth;
-    fmm_params.adaptive = fmm_adaptive;
+    fmm_params.adaptive = false;
     fmm_params.softening = softening;
 
     if (method == "bh") {
@@ -697,6 +694,12 @@ int main(int argc, char* argv[]) {
         if (fmm_depth < 0) {
             leaf_level = std::min(leaf_level, kMaxHardDepth);
         }
+        if (logging_enabled) {
+            LOG(0, "FMM_LEVELS: leaf_level=" << leaf_level
+                                             << " fmm_depth=" << fmm_depth
+                                             << " fmm_leaf=" << fmm_leaf
+                                             << " n=" << global_n);
+        }
         int partition_level = 0;
 
         int iter_guard = 0;
@@ -706,6 +709,9 @@ int main(int argc, char* argv[]) {
                 partition_level = 1;
             }
             if (partition_level == 0) {
+                if (logging_enabled) {
+                    LOG(0, "FMM_PATH: broadcast (partition_level=0)");
+                }
                 std::vector<int> gather_counts(size, 0);
                 MPI_Allgather(&local_n, 1, MPI_INT, gather_counts.data(), 1, MPI_INT, MPI_COMM_WORLD);
                 std::vector<int> gather_displs(size, 0);
@@ -869,6 +875,10 @@ int main(int argc, char* argv[]) {
             if (iter_guard > (kMaxHardDepth + 2)) {
                 break;
             }
+        }
+        if (logging_enabled) {
+            LOG(0, "FMM_PATH: distributed (partition_level=" << partition_level
+                                                             << ", leaf_level=" << leaf_level << ")");
         }
 
         IntBox local_leaf_box = computeIndexBox(local_positions, bounds.min_corner, bounds.root_size, leaf_level);
