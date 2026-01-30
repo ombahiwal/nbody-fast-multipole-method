@@ -1,5 +1,13 @@
 #!/bin/bash
 
+#SBATCH --partition=all
+#SBATCH --job-name="compare_600k"
+#SBATCH --nodes=4
+#SBATCH --ntasks-per-node=1
+#SBATCH --cpus-per-task=32
+#SBATCH --time=02:00:00
+#SBATCH --exclusive
+
 set -e
 set -o pipefail
 

@@ -119,6 +119,11 @@ echo "  fmm_p:          3"
 echo "  fmm_leaf:       100"
 echo ""
 
+# Enforce FMM-only runs
+if [ -n "${METHOD:-}" ] && [ "$METHOD" != "fmm" ]; then
+    echo -e "${YELLOW}Warning: METHOD=$METHOD ignored; Scenario 1 is FMM-only.${NC}"
+fi
+
 # Create output directory if it doesn't exist
 mkdir -p build/sim_s1
 

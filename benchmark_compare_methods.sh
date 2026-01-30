@@ -2,6 +2,14 @@
 
 # Compare Barnes-Hut vs FMM by running benchmark.sh twice and plotting overlays.
 
+#SBATCH --partition=all
+#SBATCH --job-name="bnchmrk_compare"
+#SBATCH --nodes=4
+#SBATCH --ntasks-per-node=1
+#SBATCH --cpus-per-task=32
+#SBATCH --time=02:00:00
+#SBATCH --exclusive
+
 set -e
 set -o pipefail
 
