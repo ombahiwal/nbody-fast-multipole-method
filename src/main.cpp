@@ -679,7 +679,9 @@ int main(int argc, char* argv[]) {
     std::vector<double> fmm_eval_masses;
     std::vector<Position> fmm_eval_positions;
 
+    bool fmm_use_broadcast = false;
     auto compute_fmm_accelerations = [&]() {
+        fmm_use_broadcast = false;
         if (size <= 1) {
             positions = local_positions;
             computeAccelerationsFMM(masses, positions, local_masses, local_positions, local_accelerations,
@@ -726,6 +728,7 @@ int main(int argc, char* argv[]) {
                 broadcastFmmData(fmm_bcast, rank, MPI_COMM_WORLD);
                 evaluateFmmBroadcastAccelerations(fmm_bcast, masses, positions, local_positions,
                                                   local_accelerations, G);
+                fmm_use_broadcast = true;
                 return;
             }
 
@@ -1081,8 +1084,13 @@ int main(int argc, char* argv[]) {
             computeGlobalEnergiesParallelFMM(masses, positions, local_positions, local_velocities, G,
                                              rank, size, displs, sendcounts, local_n,
                                              kinetic, potential, total, virial, fmm_tree, fmm_params.softening);
+        } else if (fmm_use_broadcast) {
+            computeGlobalEnergiesParallelFMMBroadcast(fmm_bcast, masses, positions, local_positions,
+                                                      local_velocities, G, rank, size, displs, sendcounts,
+                                                      local_n, kinetic, potential, total, virial);
         } else {
             computeGlobalEnergiesDistributedFMM(local_masses, local_positions, local_velocities, G,
+                                                fmm_params.softening,
                                                 kinetic, potential, total, virial, fmm_tree);
         }
     };

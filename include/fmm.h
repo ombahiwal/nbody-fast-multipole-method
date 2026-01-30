@@ -142,6 +142,7 @@ void computeGlobalEnergiesDistributedFMM(const std::vector<double>& local_masses
                                          const std::vector<Position>& local_positions,
                                          const std::vector<Velocity>& local_velocities,
                                          double G,
+                                         double softening,
                                          double& kinetic_energy,
                                          double& potential_energy,
                                          double& total_energy,

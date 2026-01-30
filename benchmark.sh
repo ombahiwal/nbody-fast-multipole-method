@@ -230,7 +230,8 @@ fi
 # Parameter Ranges
 body_counts=(10000 50000 100000 200000 300000)
 node_counts=(1 2 3 4)
-thread_counts=(2 4 8 12 16 20 24 28 32)
+# Keep thread counts within the per-task allocation (12).
+thread_counts=(1 2 4 6 8 10 12)
 if [ "$method" = "bh" ]; then
     accuracy_values=(0.1 0.5 0.7 0.9 1.05 1.2 1.4 1.5 2.0)
 else
@@ -244,6 +245,36 @@ else
     IS_CLUSTER=false
     echo "Warning: Not running on SLURM cluster. Using local MPI."
     echo "For proper benchmarks, submit via: sbatch benchmark.sh"
+fi
+
+# Determine allocation limits (best-effort) and clamp ranges to respect them.
+max_nodes_allocated=${SLURM_JOB_NUM_NODES:-${SLURM_NNODES:-0}}
+if [ -z "$max_nodes_allocated" ] || [ "$max_nodes_allocated" -le 0 ]; then
+    max_nodes_allocated=0
+fi
+max_threads_allocated=${SLURM_CPUS_PER_TASK:-0}
+if [ -z "$max_threads_allocated" ] || [ "$max_threads_allocated" -le 0 ]; then
+    max_threads_allocated=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)
+fi
+
+if [ "$max_nodes_allocated" -gt 0 ]; then
+    filtered_nodes=()
+    for n in "${node_counts[@]}"; do
+        if [ "$n" -le "$max_nodes_allocated" ]; then
+            filtered_nodes+=("$n")
+        fi
+    done
+    node_counts=("${filtered_nodes[@]}")
+fi
+
+if [ "$max_threads_allocated" -gt 0 ]; then
+    filtered_threads=()
+    for t in "${thread_counts[@]}"; do
+        if [ "$t" -le "$max_threads_allocated" ]; then
+            filtered_threads+=("$t")
+        fi
+    done
+    thread_counts=("${filtered_threads[@]}")
 fi
 
 # Build Directory and Simulation Binary (absolute paths)
@@ -269,6 +300,7 @@ fi
 #   3. threads
 #   4. accuracy parameter (theta or order)
 #   5. fmm adaptive flag (0/1, optional)
+#   6. benchmark mode (1=disable outputs, 0=write final CSV/PVD, optional)
 # Returns:
 #   simulation_time total_time initial_energy final_energy energy_drift
 run_simulation() {
@@ -277,11 +309,20 @@ run_simulation() {
     local threads=$3
     local current_param=$4
     local adaptive_flag=${5:-$fmm_adaptive_default}
+    local benchmark_mode=${6:-1}
+    if [ "$IS_CLUSTER" = true ] && [ -n "${SLURM_CPUS_PER_TASK:-}" ] && [ "$threads" -gt "$SLURM_CPUS_PER_TASK" ]; then
+        echo "Warning: Requested threads ($threads) exceed SLURM_CPUS_PER_TASK ($SLURM_CPUS_PER_TASK); capping." >&2
+        threads="$SLURM_CPUS_PER_TASK"
+    fi
     local param_tag
     param_tag=$(echo "$current_param" | tr -c 'A-Za-z0-9._-' '_')
     local run_tag="b${bodies}_n${nodes}_t${threads}_${accuracy_label}${param_tag}"
     local log_base="$log_dir/run_${run_tag}_$(date +%Y%m%d_%H%M%S)"
     local log_file="${log_base}.log"
+    local benchmark_arg=""
+    if [ "$benchmark_mode" != "0" ]; then
+        benchmark_arg="--benchmark"
+    fi
 
     # Set the number of OpenMP threads
     export OMP_NUM_THREADS=$threads
@@ -317,7 +358,7 @@ run_simulation() {
             --error "${log_base}_%t.log" \
             "$simulate_binary" \
             --file "$file" --dt "$dt" --t_end "$t_end" --vs "$vs" \
-            --vs_dir "$benchmark_dir/vs_outputs" $algo_args --bodies "$bodies" --log --benchmark || exit_code=$?
+            --vs_dir "$benchmark_dir/vs_outputs" $algo_args --bodies "$bodies" --log $benchmark_arg || exit_code=$?
         cd "$PROJECT_ROOT"
         if [ -f "${log_base}_0.log" ]; then
             log_file="${log_base}_0.log"
@@ -330,7 +371,7 @@ run_simulation() {
         cd "$BUILD_DIR"
         mpirun -np "$nodes" "$simulate_binary" \
             --file "$file" --dt "$dt" --t_end "$t_end" --vs "$vs" \
-            --vs_dir "$benchmark_dir/vs_outputs" $algo_args --bodies "$bodies" --benchmark >"$log_file" 2>&1 || exit_code=$?
+            --vs_dir "$benchmark_dir/vs_outputs" $algo_args --bodies "$bodies" $benchmark_arg >"$log_file" 2>&1 || exit_code=$?
         cd "$PROJECT_ROOT"
     fi
 
@@ -460,7 +501,16 @@ PY
 # Phase 1: Runtime vs. Number of Bodies
 # =======================
 fixed_nodes=4
-fixed_threads=32
+fixed_threads=12
+if [ "$max_nodes_allocated" -gt 0 ] && [ "$fixed_nodes" -gt "$max_nodes_allocated" ]; then
+    echo "Warning: fixed_nodes=$fixed_nodes exceeds allocation ($max_nodes_allocated). Clamping." >&2
+    fixed_nodes="$max_nodes_allocated"
+fi
+if [ "$max_threads_allocated" -gt 0 ] && [ "$fixed_threads" -gt "$max_threads_allocated" ]; then
+    echo "Warning: fixed_threads=$fixed_threads exceeds per-task allocation ($max_threads_allocated). Clamping." >&2
+    fixed_threads="$max_threads_allocated"
+fi
+fixed_total_threads="$fixed_threads"
 # Accuracy parameter (theta for BH, order for FMM)
 fixed_param="$fixed_accuracy"
 # Extract body count from filename if possible, otherwise use default
@@ -478,6 +528,7 @@ cat > "$benchmark_dir/benchmark_meta.json" <<EOF
   "accuracy_value": "$fixed_param",
   "fixed_nodes": $fixed_nodes,
   "fixed_threads": $fixed_threads,
+  "fixed_total_threads": $fixed_total_threads,
   "fixed_bodies": $fixed_bodies,
   "fmm_order": $fmm_order,
   "fmm_leaf": $fmm_leaf,
@@ -548,12 +599,24 @@ done
 echo "Phase 2 completed."
 
 # =======================
-# Phase 3: Runtime vs. MPI Nodes
+# Phase 3: Runtime vs. MPI Nodes (fixed total threads)
 # =======================
-echo "Starting Phase 3: Runtime vs. MPI Nodes"
+echo "Starting Phase 3: Runtime vs. MPI Nodes (fixed total threads=${fixed_total_threads})"
 nodes_base_time=""
 for nodes in "${node_counts[@]}"; do
-    metrics=$(run_simulation "$fixed_bodies" "$nodes" "$fixed_threads" "$fixed_param")
+    threads_per_node=$((fixed_total_threads / nodes))
+    if [ "$threads_per_node" -lt 1 ]; then
+        echo "Skipping nodes=$nodes (threads_per_node < 1)." >&2
+        continue
+    fi
+    if [ "$threads_per_node" -gt "$fixed_threads" ]; then
+        threads_per_node="$fixed_threads"
+    fi
+    actual_total_threads=$((threads_per_node * nodes))
+    if [ "$actual_total_threads" -ne "$fixed_total_threads" ]; then
+        echo "Note: nodes=$nodes uses $actual_total_threads total threads (target=$fixed_total_threads)." >&2
+    fi
+    metrics=$(run_simulation "$fixed_bodies" "$nodes" "$threads_per_node" "$fixed_param")
     runtime=$(select_runtime "$metrics")
     if [ -z "$nodes_base_time" ] && [ "$runtime" != "na" ]; then
         nodes_base_time="$runtime"
@@ -571,21 +634,18 @@ try:
         raise ZeroDivisionError
     print(f"{base / current:.6f}")
 except Exception:
-    raise SystemExit(1)
+            raise SystemExit(1)
 PY
         ); then
             speedup="na"
         fi
         if [ "$speedup" != "na" ]; then
             if ! efficiency=$(
-python3 - "$speedup" "$nodes" <<'PY' 2>/dev/null
+python3 - "$speedup" <<'PY' 2>/dev/null
 import sys
 try:
     speedup = float(sys.argv[1])
-    nodes = float(sys.argv[2])
-    if nodes == 0.0:
-        raise ZeroDivisionError
-    print(f"{(speedup / nodes) * 100.0:.6f}")
+    print(f"{speedup * 100.0:.6f}")
 except Exception:
     raise SystemExit(1)
 PY
@@ -594,7 +654,7 @@ PY
             fi
         fi
     fi
-    echo "$fixed_threads $nodes $runtime $speedup $efficiency" >> "$data_nodes_file"
+    echo "$threads_per_node $nodes $runtime $speedup $efficiency" >> "$data_nodes_file"
 done
 echo "Phase 3 completed."
 
@@ -627,7 +687,7 @@ fi
 reference_found=false
 for attempt_param in "${attempt_values[@]}"; do
     echo "Attempting reference run with $accuracy_label: $attempt_param"
-    metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$attempt_param")
+    metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$attempt_param" "$fmm_adaptive_default" 0)
     simulation_time_ref=$(echo "$metrics_ref" | awk '{print $1}')
     total_time_ref=$(echo "$metrics_ref" | awk '{print $2}')
     runtime_ref=$(select_runtime "$metrics_ref")
@@ -674,7 +734,7 @@ for current_param in "${sorted_accuracy_values[@]}"; do
     fi
     echo "Running benchmark simulation with $accuracy_label: $current_param"
 
-    metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$current_param")
+    metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$current_param" "$fmm_adaptive_default" 0)
     simulation_time=$(echo "$metrics" | awk '{print $1}')
     total_time=$(echo "$metrics" | awk '{print $2}')
     runtime=$(select_runtime "$metrics")
@@ -782,7 +842,7 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_leaf" != "0" ]; then
     for attempt_leaf in "${sorted_leaf_values[@]}"; do
         echo "Attempting leaf reference run with leaf=$attempt_leaf"
         fmm_leaf="$attempt_leaf"
-        metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order")
+        metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" "$fmm_adaptive_default" 0)
         simulation_time_ref=$(echo "$metrics_ref" | awk '{print $1}')
         total_time_ref=$(echo "$metrics_ref" | awk '{print $2}')
         runtime_ref=$(select_runtime "$metrics_ref")
@@ -814,7 +874,7 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_leaf" != "0" ]; then
         echo "Running leaf sweep with leaf=$current_leaf"
         fmm_leaf="$current_leaf"
 
-        metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order")
+        metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" "$fmm_adaptive_default" 0)
         total_time=$(echo "$metrics" | awk '{print $2}')
         runtime=$(select_runtime "$metrics")
         energy_drift=$(echo "$metrics" | awk '{print $5}')
@@ -867,7 +927,7 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_depth" != "0" ]; then
         fi
         echo "Attempting depth reference run with depth=$attempt_depth"
         fmm_depth="$attempt_depth"
-        metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order")
+        metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" "$fmm_adaptive_default" 0)
         simulation_time_ref=$(echo "$metrics_ref" | awk '{print $1}')
         total_time_ref=$(echo "$metrics_ref" | awk '{print $2}')
         runtime_ref=$(select_runtime "$metrics_ref")
@@ -884,7 +944,7 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_depth" != "0" ]; then
     if [ "$depth_reference_found" = false ] && printf "%s\n" "${sorted_depth_values[@]}" | grep -qx "-1"; then
         echo "Falling back to depth=-1 (auto) as reference"
         fmm_depth="-1"
-        metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order")
+        metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" "$fmm_adaptive_default" 0)
         simulation_time_ref=$(echo "$metrics_ref" | awk '{print $1}')
         total_time_ref=$(echo "$metrics_ref" | awk '{print $2}')
         runtime_ref=$(select_runtime "$metrics_ref")
@@ -914,7 +974,7 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_depth" != "0" ]; then
         echo "Running depth sweep with depth=$current_depth"
         fmm_depth="$current_depth"
 
-        metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order")
+        metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" "$fmm_adaptive_default" 0)
         total_time=$(echo "$metrics" | awk '{print $2}')
         runtime=$(select_runtime "$metrics")
         energy_drift=$(echo "$metrics" | awk '{print $5}')
@@ -966,7 +1026,7 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_grid" != "0" ]; then
         for attempt_leaf in "${sorted_leaf_values[@]}"; do
             echo "Attempting grid reference run with order=$attempt_order leaf=$attempt_leaf"
             fmm_leaf="$attempt_leaf"
-            metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$attempt_order")
+            metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$attempt_order" "$fmm_adaptive_default" 0)
             runtime_ref=$(select_runtime "$metrics_ref")
             energy_drift_ref=$(echo "$metrics_ref" | awk '{print $5}')
             if [ "$runtime_ref" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
@@ -999,7 +1059,7 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_grid" != "0" ]; then
             echo "Running grid sweep with order=$current_order leaf=$current_leaf"
             fmm_leaf="$current_leaf"
 
-            metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$current_order")
+            metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$current_order" "$fmm_adaptive_default" 0)
             runtime=$(select_runtime "$metrics")
             energy_drift=$(echo "$metrics" | awk '{print $5}')
 
@@ -1045,7 +1105,7 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_adaptive" != "0" ]; then
     adaptive_reference_found=false
     for attempt_adaptive in "${sorted_adaptive_values[@]}"; do
         echo "Attempting adaptive reference run with adaptive=$attempt_adaptive"
-        metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" "$attempt_adaptive")
+        metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" "$attempt_adaptive" 0)
         runtime_ref=$(select_runtime "$metrics_ref")
         energy_drift_ref=$(echo "$metrics_ref" | awk '{print $5}')
         if [ "$runtime_ref" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
@@ -1074,7 +1134,7 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_adaptive" != "0" ]; then
         fi
         echo "Running adaptive sweep with adaptive=$current_adaptive"
 
-        metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" "$current_adaptive")
+        metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" "$current_adaptive" 0)
         runtime=$(select_runtime "$metrics")
         energy_drift=$(echo "$metrics" | awk '{print $5}')
 
@@ -1195,7 +1255,7 @@ if [ -f "$data_nodes_file" ] && [ $(wc -l < "$data_nodes_file") -gt 1 ]; then
         gnuplot <<EOF
 set terminal pngcairo size 1200,800 enhanced font "Arial,12"
 set output "$plot_nodes_file"
-set title "Speedup & Efficiency vs. MPI Nodes\n(OpenMP Threads: $fixed_threads, Bodies: $fixed_bodies, ${accuracy_label}: $fixed_param)"
+set title "Speedup & Efficiency vs. MPI Nodes\n(Fixed total threads: $fixed_total_threads, Bodies: $fixed_bodies, ${accuracy_label}: $fixed_param)"
 set xlabel "MPI Nodes"
 set ylabel "Speedup"
 set y2label "Efficiency (%)"

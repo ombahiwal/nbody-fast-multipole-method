@@ -616,6 +616,11 @@ private:
     }
 
     void buildTree(bool defer_locals) {
+        if (params_.adaptive) {
+            std::cerr << "Warning: adaptive FMM local expansions are not supported yet; "
+                         "falling back to uniform tree." << std::endl;
+            params_.adaptive = false;
+        }
         adaptive_ = params_.adaptive;
         computeBounds(adaptive_);
         if (adaptive_) {
@@ -1519,6 +1524,62 @@ private:
                          std::vector<Acceleration>* acc,
                          std::vector<double>* pot,
                          double G) const {
+        if (adaptive_) {
+            bool need_acc = (acc != nullptr);
+            bool need_pot = (pot != nullptr);
+            size_t n = targets.size();
+            if (need_acc) {
+                acc->assign(n, Acceleration{0.0, 0.0, 0.0});
+            }
+            if (need_pot) {
+                pot->assign(n, 0.0);
+            }
+
+            const auto& positions = *positions_;
+            const auto& masses = *masses_;
+            double soft = params_.softening;
+
+            #pragma omp parallel for schedule(static)
+            for (size_t i = 0; i < n; ++i) {
+                double phi = 0.0;
+                double gx = 0.0;
+                double gy = 0.0;
+                double gz = 0.0;
+                const auto& target = targets[i];
+                for (size_t j = 0; j < masses.size(); ++j) {
+                    const auto& src_pos = positions[j];
+                    double rx = src_pos.x - target.x;
+                    double ry = src_pos.y - target.y;
+                    double rz = src_pos.z - target.z;
+                    double dist2 = rx * rx + ry * ry + rz * rz;
+                    if (dist2 < fmm_detail::kTiny) {
+                        continue;
+                    }
+                    dist2 += soft * soft;
+                    double inv = 1.0 / std::sqrt(dist2);
+                    double mass = masses[j];
+                    if (need_pot) {
+                        phi += mass * inv;
+                    }
+                    if (need_acc) {
+                        double inv3 = inv * inv * inv;
+                        gx += -mass * rx * inv3;
+                        gy += -mass * ry * inv3;
+                        gz += -mass * rz * inv3;
+                    }
+                }
+                if (need_acc) {
+                    (*acc)[i].ax = -G * gx;
+                    (*acc)[i].ay = -G * gy;
+                    (*acc)[i].az = -G * gz;
+                }
+                if (need_pot) {
+                    (*pot)[i] = phi;
+                }
+            }
+            return;
+        }
+
         bool need_acc = (acc != nullptr);
         bool need_pot = (pot != nullptr);
         size_t n = targets.size();
@@ -1612,13 +1673,13 @@ private:
                     }
                     if (need_acc) {
                         if (mi.x > 0) {
-                            gx -= mi.x * coeff * pow_x[mi.x - 1] * pow_y[mi.y] * pow_z[mi.z];
+                            gx += mi.x * coeff * pow_x[mi.x - 1] * pow_y[mi.y] * pow_z[mi.z];
                         }
                         if (mi.y > 0) {
-                            gy -= mi.y * coeff * pow_x[mi.x] * pow_y[mi.y - 1] * pow_z[mi.z];
+                            gy += mi.y * coeff * pow_x[mi.x] * pow_y[mi.y - 1] * pow_z[mi.z];
                         }
                         if (mi.z > 0) {
-                            gz -= mi.z * coeff * pow_x[mi.x] * pow_y[mi.y] * pow_z[mi.z - 1];
+                            gz += mi.z * coeff * pow_x[mi.x] * pow_y[mi.y] * pow_z[mi.z - 1];
                         }
                     }
                 }
@@ -2285,6 +2346,7 @@ void computeGlobalEnergiesDistributedFMM(const std::vector<double>& local_masses
                                          const std::vector<Position>& local_positions,
                                          const std::vector<Velocity>& local_velocities,
                                          double G,
+                                         double softening,
                                          double& kinetic_energy,
                                          double& potential_energy,
                                          double& total_energy,
@@ -2308,6 +2370,65 @@ void computeGlobalEnergiesDistributedFMM(const std::vector<double>& local_masses
         #pragma omp parallel for reduction(+:local_potential) schedule(static)
         for (int i = 0; i < local_n; ++i) {
             local_potential += -G * local_masses[i] * local_potentials[i];
+        }
+    } else {
+        int rank = 0;
+        int size = 1;
+        MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+        MPI_Comm_size(MPI_COMM_WORLD, &size);
+
+        std::vector<int> recvcounts(size, 0);
+        int local_count = local_n;
+        MPI_Allgather(&local_count, 1, MPI_INT, recvcounts.data(), 1, MPI_INT, MPI_COMM_WORLD);
+
+        std::vector<int> displs(size, 0);
+        int total_n = 0;
+        for (int r = 0; r < size; ++r) {
+            displs[r] = total_n;
+            total_n += recvcounts[r];
+        }
+
+        std::vector<double> all_masses(static_cast<size_t>(total_n), 0.0);
+        std::vector<Position> all_positions(static_cast<size_t>(total_n));
+
+        MPI_Allgatherv(local_masses.data(), local_n, MPI_DOUBLE,
+                       all_masses.data(), recvcounts.data(), displs.data(), MPI_DOUBLE,
+                       MPI_COMM_WORLD);
+
+        std::vector<int> recvcounts_bytes(size, 0);
+        std::vector<int> displs_bytes(size, 0);
+        for (int r = 0; r < size; ++r) {
+            recvcounts_bytes[r] = recvcounts[r] * static_cast<int>(sizeof(Position));
+            displs_bytes[r] = displs[r] * static_cast<int>(sizeof(Position));
+        }
+        MPI_Allgatherv(local_positions.data(), local_n * static_cast<int>(sizeof(Position)), MPI_BYTE,
+                       all_positions.data(), recvcounts_bytes.data(), displs_bytes.data(), MPI_BYTE,
+                       MPI_COMM_WORLD);
+
+        const int global_offset = displs[rank];
+        #pragma omp parallel for reduction(+:local_potential) schedule(static)
+        for (int i = 0; i < local_n; ++i) {
+            int global_i = global_offset + i;
+            double mi = local_masses[i];
+            const auto& pos_i = local_positions[i];
+            double sum = 0.0;
+            for (int j = 0; j < total_n; ++j) {
+                if (j == global_i) {
+                    continue;
+                }
+                const auto& pos_j = all_positions[static_cast<size_t>(j)];
+                double dx = pos_j.x - pos_i.x;
+                double dy = pos_j.y - pos_i.y;
+                double dz = pos_j.z - pos_i.z;
+                double dist2 = dx * dx + dy * dy + dz * dz;
+                if (dist2 < fmm_detail::kTiny) {
+                    continue;
+                }
+                dist2 += softening * softening;
+                double inv = 1.0 / std::sqrt(dist2);
+                sum += -G * mi * all_masses[static_cast<size_t>(j)] * inv;
+            }
+            local_potential += sum;
         }
     }
 
