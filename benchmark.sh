@@ -89,6 +89,10 @@ fmm_leaf_values=(${FMM_LEAF_VALUES:-"25 50 100 200"})
 fmm_depth_values=(${FMM_DEPTH_VALUES:-"-1 3 4 5"})
 fmm_order_values=(${FMM_ORDER_VALUES:-"2 3 4 5 6 7"})
 fmm_adaptive_values=(${FMM_ADAPTIVE_VALUES:-"0"})
+# Weak scaling enabled by default; set WEAK_SCALE=0 to disable.
+weak_scale_enabled=${WEAK_SCALE:-1}
+# Bodies per thread for weak scaling (per MPI rank thread count).
+weak_bodies_per_thread=${WEAK_BODIES_PER_THREAD:-"2500"}
 
 method=$(echo "$method" | tr '[:upper:]' '[:lower:]')
 if [ "$method" = "all" ] || [ "$method" = "both" ] || [ "$method" = "compare" ]; then
@@ -185,6 +189,10 @@ fi
 plot_theta_file="$benchmark_dir/plot_theta.png"
 reference_state_file="$benchmark_dir/${scenario_base}_${accuracy_label}_reference.csv"
 
+# Weak scaling outputs
+data_weak_file="$benchmark_dir/data_weak.dat"
+plot_weak_file="$benchmark_dir/plot_weak.png"
+
 # Optional FMM sweep outputs
 data_leaf_file="$benchmark_dir/data_fmm_leaf.dat"
 plot_leaf_file="$benchmark_dir/plot_fmm_leaf.png"
@@ -206,6 +214,7 @@ reference_adaptive_state_file="$benchmark_dir/${scenario_base}_adaptive_referenc
 echo "bodies nodes threads simulation_time" > "$data_bodies_file"
 echo "nodes threads simulation_time speedup efficiency" > "$data_threads_file"
 echo "threads nodes simulation_time speedup efficiency" > "$data_nodes_file"
+echo "nodes threads bodies simulation_time" > "$data_weak_file"
 if [ "$method" = "bh" ]; then
     echo "theta runtime distance_error energy_drift relative_energy_error" > "$data_accuracy_file"
 else
@@ -230,8 +239,8 @@ fi
 # Parameter Ranges
 body_counts=(10000 50000 100000 200000 300000)
 node_counts=(1 2 3 4)
-# Keep thread counts within the per-task allocation (12).
-thread_counts=(1 2 4 6 8 10 12)
+# Sweep threads up to 32 (clamped by allocation).
+thread_counts=(1 2 4 6 8 10 12 16 20 24 28 32)
 if [ "$method" = "bh" ]; then
     accuracy_values=(0.1 0.5 0.7 0.9 1.05 1.2 1.4 1.5 2.0)
 else
@@ -501,7 +510,7 @@ PY
 # Phase 1: Runtime vs. Number of Bodies
 # =======================
 fixed_nodes=4
-fixed_threads=12
+fixed_threads=32
 if [ "$max_nodes_allocated" -gt 0 ] && [ "$fixed_nodes" -gt "$max_nodes_allocated" ]; then
     echo "Warning: fixed_nodes=$fixed_nodes exceeds allocation ($max_nodes_allocated). Clamping." >&2
     fixed_nodes="$max_nodes_allocated"
@@ -646,6 +655,25 @@ PY
     echo "$fixed_threads $nodes $runtime $speedup $efficiency" >> "$data_nodes_file"
 done
 echo "Phase 3 completed."
+
+# =======================
+# Phase 3b: Weak Scaling (fixed threads per rank, bodies ∝ total threads)
+# =======================
+if [ "$weak_scale_enabled" != "0" ]; then
+    echo "Starting Phase 3b: Weak Scaling (bodies per thread=$weak_bodies_per_thread)"
+    for nodes in "${node_counts[@]}"; do
+        total_threads=$((nodes * fixed_threads))
+        bodies=$((total_threads * weak_bodies_per_thread))
+        if [ "$bodies" -lt 1 ]; then
+            echo "Skipping nodes=$nodes (computed bodies < 1)." >&2
+            continue
+        fi
+        metrics=$(run_simulation "$bodies" "$nodes" "$fixed_threads" "$fixed_param")
+        runtime=$(select_runtime "$metrics")
+        echo "$nodes $fixed_threads $bodies $runtime" >> "$data_weak_file"
+    done
+    echo "Phase 3b completed."
+fi
 
 # =======================
 # Phase 4: Runtime and Energy Drift vs. Accuracy
@@ -1084,6 +1112,60 @@ PY
 fi
 
 # =======================
+# Optional Phase 7b: Recommend FMM (p, leaf) from grid sweep
+# =======================
+if [ "$method" = "fmm" ] && [ -f "$data_grid_file" ]; then
+    max_dist=${TUNE_MAX_DIST:-""}
+    max_drift=${TUNE_MAX_DRIFT:-""}
+    python3 - "$data_grid_file" "$max_dist" "$max_drift" <<'PY'
+import sys
+
+path, max_dist, max_drift = sys.argv[1:]
+max_dist = float(max_dist) if max_dist not in ("", "na") else None
+max_drift = float(max_drift) if max_drift not in ("", "na") else None
+
+best = None
+best_any = None
+
+with open(path, "r", encoding="utf-8") as f:
+    f.readline()
+    for line in f:
+        parts = line.strip().split()
+        if len(parts) < 5:
+            continue
+        order, leaf, runtime, dist, drift = parts[:5]
+        try:
+            order = int(float(order))
+            leaf = int(float(leaf))
+            runtime = float(runtime)
+            dist = float(dist)
+            drift = float(drift)
+        except Exception:
+            continue
+
+        if best_any is None or runtime < best_any[0]:
+            best_any = (runtime, order, leaf, dist, drift)
+
+        ok = True
+        if max_dist is not None and dist > max_dist:
+            ok = False
+        if max_drift is not None and drift > max_drift:
+            ok = False
+        if ok:
+            if best is None or runtime < best[0]:
+                best = (runtime, order, leaf, dist, drift)
+
+if best is not None:
+    runtime, order, leaf, dist, drift = best
+    print(f"TUNE_RESULT: best runtime={runtime:.4f}s at p={order}, leaf={leaf}, dist={dist:.3e}, drift={drift:.3e}")
+elif best_any is not None:
+    runtime, order, leaf, dist, drift = best_any
+    print("TUNE_RESULT: no config met constraints; fastest overall:")
+    print(f"  runtime={runtime:.4f}s at p={order}, leaf={leaf}, dist={dist:.3e}, drift={drift:.3e}")
+PY
+fi
+
+# =======================
 # Optional Phase 8: Runtime and Error vs. Adaptive FMM
 # =======================
 if [ "$method" = "fmm" ] && [ "$sweep_fmm_adaptive" != "0" ]; then
@@ -1261,6 +1343,25 @@ EOF
     fi
 else
     echo "Warning: Insufficient data for nodes plot"
+fi
+
+# 3b. Weak Scaling
+if [ "$weak_scale_enabled" != "0" ] && [ -f "$data_weak_file" ] && [ $(wc -l < "$data_weak_file") -gt 1 ]; then
+    if [ ! -f "$plot_weak_file" ]; then
+        gnuplot <<EOF
+set terminal pngcairo size 1200,800 enhanced font "Arial,12"
+set output "$plot_weak_file"
+set title "Weak Scaling Runtime\n(OpenMP Threads: $fixed_threads, Bodies per thread: $weak_bodies_per_thread)"
+set xlabel "MPI Nodes"
+set ylabel "Simulation Time (s)"
+set grid
+set key top left
+set logscale y
+
+plot "$data_weak_file" using 1:4 with linespoints title "Runtime" lc rgb "dark-green" pt 7 ps 1.5
+EOF
+        echo "Plot generated: $plot_weak_file"
+    fi
 fi
 
 # 4. Runtime and Energy Drift vs. Accuracy
