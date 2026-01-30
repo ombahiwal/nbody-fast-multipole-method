@@ -510,7 +510,6 @@ if [ "$max_threads_allocated" -gt 0 ] && [ "$fixed_threads" -gt "$max_threads_al
     echo "Warning: fixed_threads=$fixed_threads exceeds per-task allocation ($max_threads_allocated). Clamping." >&2
     fixed_threads="$max_threads_allocated"
 fi
-fixed_total_threads="$fixed_threads"
 # Accuracy parameter (theta for BH, order for FMM)
 fixed_param="$fixed_accuracy"
 # Extract body count from filename if possible, otherwise use default
@@ -528,7 +527,6 @@ cat > "$benchmark_dir/benchmark_meta.json" <<EOF
   "accuracy_value": "$fixed_param",
   "fixed_nodes": $fixed_nodes,
   "fixed_threads": $fixed_threads,
-  "fixed_total_threads": $fixed_total_threads,
   "fixed_bodies": $fixed_bodies,
   "fmm_order": $fmm_order,
   "fmm_leaf": $fmm_leaf,
@@ -599,24 +597,12 @@ done
 echo "Phase 2 completed."
 
 # =======================
-# Phase 3: Runtime vs. MPI Nodes (fixed total threads)
+# Phase 3: Runtime vs. MPI Nodes (fixed threads per rank)
 # =======================
-echo "Starting Phase 3: Runtime vs. MPI Nodes (fixed total threads=${fixed_total_threads})"
+echo "Starting Phase 3: Runtime vs. MPI Nodes (fixed threads/rank=${fixed_threads})"
 nodes_base_time=""
 for nodes in "${node_counts[@]}"; do
-    threads_per_node=$((fixed_total_threads / nodes))
-    if [ "$threads_per_node" -lt 1 ]; then
-        echo "Skipping nodes=$nodes (threads_per_node < 1)." >&2
-        continue
-    fi
-    if [ "$threads_per_node" -gt "$fixed_threads" ]; then
-        threads_per_node="$fixed_threads"
-    fi
-    actual_total_threads=$((threads_per_node * nodes))
-    if [ "$actual_total_threads" -ne "$fixed_total_threads" ]; then
-        echo "Note: nodes=$nodes uses $actual_total_threads total threads (target=$fixed_total_threads)." >&2
-    fi
-    metrics=$(run_simulation "$fixed_bodies" "$nodes" "$threads_per_node" "$fixed_param")
+    metrics=$(run_simulation "$fixed_bodies" "$nodes" "$fixed_threads" "$fixed_param")
     runtime=$(select_runtime "$metrics")
     if [ -z "$nodes_base_time" ] && [ "$runtime" != "na" ]; then
         nodes_base_time="$runtime"
@@ -641,11 +627,14 @@ PY
         fi
         if [ "$speedup" != "na" ]; then
             if ! efficiency=$(
-python3 - "$speedup" <<'PY' 2>/dev/null
+python3 - "$speedup" "$nodes" <<'PY' 2>/dev/null
 import sys
 try:
     speedup = float(sys.argv[1])
-    print(f"{speedup * 100.0:.6f}")
+    nodes = float(sys.argv[2])
+    if nodes == 0.0:
+        raise ZeroDivisionError
+    print(f"{(speedup / nodes) * 100.0:.6f}")
 except Exception:
     raise SystemExit(1)
 PY
@@ -654,7 +643,7 @@ PY
             fi
         fi
     fi
-    echo "$threads_per_node $nodes $runtime $speedup $efficiency" >> "$data_nodes_file"
+    echo "$fixed_threads $nodes $runtime $speedup $efficiency" >> "$data_nodes_file"
 done
 echo "Phase 3 completed."
 
@@ -1255,7 +1244,7 @@ if [ -f "$data_nodes_file" ] && [ $(wc -l < "$data_nodes_file") -gt 1 ]; then
         gnuplot <<EOF
 set terminal pngcairo size 1200,800 enhanced font "Arial,12"
 set output "$plot_nodes_file"
-set title "Speedup & Efficiency vs. MPI Nodes\n(Fixed total threads: $fixed_total_threads, Bodies: $fixed_bodies, ${accuracy_label}: $fixed_param)"
+set title "Speedup & Efficiency vs. MPI Nodes\n(OpenMP Threads: $fixed_threads, Bodies: $fixed_bodies, ${accuracy_label}: $fixed_param)"
 set xlabel "MPI Nodes"
 set ylabel "Speedup"
 set y2label "Efficiency (%)"
