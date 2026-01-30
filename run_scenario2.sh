@@ -136,8 +136,17 @@ else
     echo "Body count from filename: $BODY_COUNT"
 fi
 
+# Use the allocated CPUs per task if available; otherwise fall back to a sane local default.
+if [ -n "${SLURM_CPUS_PER_TASK:-}" ]; then
+    CPUS_PER_TASK="$SLURM_CPUS_PER_TASK"
+elif [ -n "${OMP_NUM_THREADS:-}" ]; then
+    CPUS_PER_TASK="$OMP_NUM_THREADS"
+else
+    CPUS_PER_TASK="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)"
+fi
+
 # Set OpenMP environment for optimal performance
-export OMP_NUM_THREADS=28
+export OMP_NUM_THREADS="$CPUS_PER_TASK"
 export OMP_PROC_BIND=close
 export OMP_PLACES=cores
 
@@ -146,8 +155,8 @@ echo "Configuration:"
 echo "  Input file:     $INPUT_FILE"
 echo "  Bodies:         $BODY_COUNT"
 echo "  Nodes:          4"
-echo "  Threads/node:   28"
-echo "  Total threads:  112"
+echo "  Threads/node:   $CPUS_PER_TASK"
+echo "  Total threads:  $((CPUS_PER_TASK * 4))"
 echo "  dt:             1h"
 echo "  t_end:          1y"
 echo "  vs:             7d"
@@ -168,7 +177,7 @@ echo "Starting Simulation"
 echo "=============================================================================="
 echo "Command:"
 cat <<EOF
-    srun --export=ALL --exclusive --nodes 4 --ntasks 4 --ntasks-per-node 1 --cpus-per-task 28 ./simulate \
+    srun --export=ALL --exclusive --nodes 4 --ntasks 4 --ntasks-per-node 1 --cpus-per-task $CPUS_PER_TASK ./simulate \
         --file ../$INPUT_FILE \
         --dt 1h \
         --t_end 1y \
@@ -179,13 +188,13 @@ EOF
 echo ""
 
 # Run simulation with timing
-# Always launch 1 MPI rank per node (4 total) + 32 OpenMP threads per rank.
+# Always launch 1 MPI rank per node (4 total) + $CPUS_PER_TASK OpenMP threads per rank.
 START_TIME=$(date +%s)
 srun --export=ALL --exclusive \
     --nodes 4 \
     --ntasks 4 \
     --ntasks-per-node 1 \
-    --cpus-per-task 28 \
+    --cpus-per-task "$CPUS_PER_TASK" \
     ./simulate \
     --file "../$INPUT_FILE" \
     --dt 1h \
