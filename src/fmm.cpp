@@ -738,8 +738,6 @@ public:
         std::vector<int> stack;
         stack.reserve(nodes_.size());
         stack.push_back(0);
-        const int ncoeff = static_cast<int>(kernel_.multi.size());
-
         const double region_size = (region_radius > 0.0)
             ? (2.0 * region_radius / std::sqrt(3.0))
             : 0.0;
@@ -830,7 +828,6 @@ public:
             if (level > leaf_level_) {
                 leaf_level_ = level;
             }
-            auto& node = nodes_[node_idx];
             const double* src = coeffs.data() + i * static_cast<size_t>(ncoeff);
             double* rmp = remoteMultipolePtr(node_idx);
             for (int c = 0; c < ncoeff; ++c) {
@@ -2529,8 +2526,6 @@ private:
                 int px = target.ix >> 1;
                 int py = target.iy >> 1;
                 int pz = target.iz >> 1;
-                double cell_size = level_size_[level];
-
                 for (int ox = -1; ox <= 1; ++ox) {
                     int nx = px + ox;
                     if (nx < 0 || nx >= dim_parent) {
