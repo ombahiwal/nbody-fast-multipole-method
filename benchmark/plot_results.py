@@ -98,7 +98,7 @@ def plot_nodes(data_file, output_file, meta):
     print(f"Generated: {output_file}")
 
 def plot_theta(data_file, output_file, meta):
-    """Plot runtime and distance sum difference vs accuracy"""
+    """Plot runtime and mean relative acceleration error vs accuracy"""
     data = np.loadtxt(data_file, skiprows=1)
     theta, runtime, distance_diff = data[:, 0], data[:, 1], data[:, 2]
     accuracy_label = meta.get("accuracy_label", "theta")
@@ -107,11 +107,11 @@ def plot_theta(data_file, output_file, meta):
     ax2 = ax1.twinx()
     
     line1 = ax1.plot(theta, runtime, 'o-', linewidth=2, markersize=8, color='blue', label='Runtime')
-    line2 = ax2.plot(theta, distance_diff, 's-', linewidth=2, markersize=8, color='red', label='Distance Sum Diff')
+    line2 = ax2.plot(theta, distance_diff, 's-', linewidth=2, markersize=8, color='red', label='Mean Rel Acc Err')
     
     ax1.set_xlabel(f'{accuracy_label}', fontsize=12)
     ax1.set_ylabel('Simulation Time (s)', fontsize=12, color='blue')
-    ax2.set_ylabel('Distance Sum Difference', fontsize=12, color='red')
+    ax2.set_ylabel('Mean Relative Acceleration Error', fontsize=12, color='red')
     ax1.set_title(f'Runtime and Distance Sum Difference vs. {accuracy_label}', fontsize=14)
     
     ax1.tick_params(axis='y', labelcolor='blue')

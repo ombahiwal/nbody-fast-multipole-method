@@ -258,16 +258,6 @@ std::complex<double> sphericalYlm(int l,
     return k * plm * phase;
 }
 
-double diff1d(double x, double y, double z, double soft, char axis, double h) {
-    if (axis == 'x') {
-        return (evalKernel(x + h, y, z, soft) - evalKernel(x - h, y, z, soft)) / (2.0 * h);
-    }
-    if (axis == 'y') {
-        return (evalKernel(x, y + h, z, soft) - evalKernel(x, y - h, z, soft)) / (2.0 * h);
-    }
-    return (evalKernel(x, y, z + h, soft) - evalKernel(x, y, z - h, soft)) / (2.0 * h);
-}
-
 double numericDerivative(int gx, int gy, int gz, double x, double y, double z, double soft, double h) {
     if (gx == 0 && gy == 0 && gz == 0) {
         return evalKernel(x, y, z, soft);
@@ -879,8 +869,6 @@ void m2lSingleCellCheck(int n,
 
     double rel_sum = 0.0;
     double rel_max = 0.0;
-    double rel_sum_flip = 0.0;
-    double rel_max_flip = 0.0;
     for (int beta_idx = 0; beta_idx < ncoeff; ++beta_idx) {
         double ref = local_direct[static_cast<size_t>(beta_idx)];
         double got = local_m2l[static_cast<size_t>(beta_idx)];
@@ -1406,7 +1394,6 @@ void shPrototype(int n,
         };
     }
 
-    double direct_rel_max = 0.0;
     double cart_rel_sum = 0.0;
     double cart_rel_max = 0.0;
     double sh_rel_sum = 0.0;

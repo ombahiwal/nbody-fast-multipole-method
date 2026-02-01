@@ -125,9 +125,6 @@ if [ -n "${METHOD:-}" ] && [ "$METHOD" != "fmm" ]; then
     echo -e "${YELLOW}Warning: METHOD=$METHOD ignored; Scenario 1 is FMM-only.${NC}"
 fi
 
-# Create output directory if it doesn't exist
-mkdir -p build/sim_s1
-
 # Navigate to build directory
 cd build
 
@@ -146,9 +143,17 @@ declare -a RUN_STATUS
 for RUN_ADAPTIVE in "${ADAPTIVE_RUNS[@]}"; do
     ADAPTIVE_FLAG=""
     RUN_LABEL="adaptive_$RUN_ADAPTIVE"
+    RUN_SUFFIX="uniform"
+    if [ "$RUN_ADAPTIVE" = "1" ]; then
+        RUN_SUFFIX="adaptive"
+    fi
+    VS_DIR="sim_s1_${RUN_SUFFIX}"
     if [ "$RUN_ADAPTIVE" = "1" ]; then
         ADAPTIVE_FLAG="--fmm-adaptive"
     fi
+
+    # Create output directory for this run
+    mkdir -p "$VS_DIR"
 
     echo "Adaptive run: $RUN_ADAPTIVE"
     echo "Command:"
@@ -177,7 +182,7 @@ EOF
         --dt 1h \
         --t_end 12y \
         --vs 2d \
-        --vs_dir sim_s1 \
+        --vs_dir "$VS_DIR" \
         --method fmm --fmm-p ${FMM_ORDER:-3} --fmm-leaf ${FMM_LEAF:-100} \
         $ADAPTIVE_FLAG --fmm-adaptive-theta ${FMM_ADAPTIVE_THETA:-0.8}
     EXIT_CODE=$?
@@ -202,8 +207,11 @@ EOF
     echo ""
 
     FINAL_CSV="../data/scenario1_save.csv"
+    FINAL_CSV_TARGET="../data/scenario1_save_${RUN_SUFFIX}.csv"
     BODY_COUNT=""
     if [ -f "$FINAL_CSV" ]; then
+        mv -f "$FINAL_CSV" "$FINAL_CSV_TARGET"
+        FINAL_CSV="$FINAL_CSV_TARGET"
         echo -e "${GREEN}✅ Final state CSV: $FINAL_CSV${NC}"
         BODY_COUNT=$(tail -n +2 "$FINAL_CSV" 2>/dev/null | wc -l | tr -d ' ')
         echo "   Bodies: $BODY_COUNT"
@@ -214,10 +222,13 @@ EOF
 
     INPUT_STEM=$(basename "$INPUT_FILE" .csv)
     PVD_FILE="sim_${INPUT_STEM}_dt1h_tend12y_vs2d_bodies${BODY_COUNT}.pvd"
+    PVD_TARGET="${PVD_FILE%.pvd}_${RUN_SUFFIX}.pvd"
     VTP_COUNT="0"
     if [ -f "$PVD_FILE" ]; then
+        mv -f "$PVD_FILE" "$PVD_TARGET"
+        PVD_FILE="$PVD_TARGET"
         echo -e "${GREEN}✅ PVD file: $PVD_FILE${NC}"
-        VTP_COUNT=$(find sim_s1 -name "*.vtp" 2>/dev/null | wc -l | tr -d ' ')
+        VTP_COUNT=$(find "$VS_DIR" -name "*.vtp" 2>/dev/null | wc -l | tr -d ' ')
         echo "   VTP files: $VTP_COUNT"
         EXPECTED_VTP=$((105120 / 48 + 1))
         if [ "$VTP_COUNT" -lt $((EXPECTED_VTP - 50)) ]; then

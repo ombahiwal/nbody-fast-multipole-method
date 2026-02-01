@@ -1141,7 +1141,6 @@ private:
         computeBounds(adaptive_);
         if (adaptive_) {
             buildAdaptiveTree();
-            buildAdaptiveInteractionLists();
         } else {
             buildLevels();
             if (params_.dense_level >= 0) {
@@ -1154,6 +1153,7 @@ private:
         }
         computeMultipoles();
         if (adaptive_) {
+            buildAdaptiveInteractionLists();
             buildM2LCoeffs();
             if (!defer_locals) {
                 computeLocals();

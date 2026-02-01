@@ -32,11 +32,6 @@ namespace fs = std::filesystem;
 namespace {
 int effectiveNearRadius(const FmmParameters& params) {
     int radius = std::max(1, std::min(params.near_field_radius, 3));
-    if (!params.adaptive && params.theta > 0.0) {
-        int theta_radius = static_cast<int>(std::floor(1.0 / params.theta));
-        theta_radius = std::max(1, std::min(theta_radius, 3));
-        radius = std::max(radius, theta_radius);
-    }
     return radius;
 }
 

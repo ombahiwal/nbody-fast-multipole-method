@@ -195,9 +195,9 @@ def plot_theta(ax: plt.Axes, data: np.ndarray, accuracy_label: str) -> None:
             "^--",
             linewidth=1.8,
             color="#ff7f0e",
-            label="Σ‖p_bad - p_ref‖",
+            label="Mean rel acc error",
         )
-        ax2.set_ylabel("Distance Error")
+        ax2.set_ylabel("Mean Relative Acceleration Error")
         ax2.set_yscale("log")
         lines = ax.get_lines() + ax2.get_lines()
         labels = [line.get_label() for line in lines]
@@ -211,15 +211,15 @@ def plot_theta(ax: plt.Axes, data: np.ndarray, accuracy_label: str) -> None:
             explanation = (
                 f"Interpretation: θ={theta[0]:.2f} is most accurate but slowest.\n"
                 f"Runtime drops {runtime[0]/runtime[-1]:.1f}× by θ={theta[-1]:.2f}, "
-                "while the distance error grows\n"
+                "while mean relative acceleration error grows\n"
                 f"from {distance[0]:.1e} to {distance[-1]:.1e}. Choose θ≈1.0 for balance."
             )
         else:
             explanation = (
                 f"Interpretation: order={theta[-1]:.0f} is most accurate but slowest.\n"
                 f"Runtime rises {runtime[-1]/runtime[0]:.1f}× from order={theta[0]:.0f}, "
-                "while the distance error drops\n"
-                f"from {distance[0]:.1e} to {distance[-1]:.1e}. Choose p≈4 for balance."
+                "while mean relative acceleration error shrinks\n"
+                f"from {distance[0]:.1e} to {distance[-1]:.1e}. Choose p=3–4 for balance."
             )
     else:
         if is_theta:

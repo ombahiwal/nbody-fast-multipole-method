@@ -302,7 +302,7 @@ def plot_theta_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, fixed
             explanation = (
                 "Interpretation:\n"
                 f"- Runtime drops {runtime_ratio:.1f}× as θ increases.\n"
-                f"- Distance error grows from {baseline_error:.2e} to {worst_error:.2e}, "
+                f"- Mean rel acc error grows from {baseline_error:.2e} to {worst_error:.2e}, "
                 "so large θ trades accuracy for speed."
             )
         else:
@@ -310,7 +310,7 @@ def plot_theta_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, fixed
             explanation = (
                 "Interpretation:\n"
                 f"- Runtime rises ~{runtime_ratio:.1f}× as order increases.\n"
-                f"- Distance error shrinks from {baseline_error:.2e} to {worst_error:.2e} with higher order."
+                f"- Mean rel acc error shrinks from {baseline_error:.2e} to {worst_error:.2e} with higher order."
             )
     else:
         if is_theta:
@@ -345,7 +345,7 @@ def plot_fmm_grid_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, fi
     """Academic-style combined FMM tuning plot from a (p, leaf) grid sweep.
 
     Expects columns:
-      order leaf runtime distance_error energy_drift relative_energy_error
+    order leaf runtime mean_rel_err energy_drift relative_energy_error
     """
     try:
         data = np.loadtxt(data_file, skiprows=1)
@@ -413,7 +413,7 @@ def plot_fmm_grid_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, fi
         cbar1 = fig.colorbar(im1, ax=ax1, fraction=0.046, pad=0.04)
         cbar1.set_label('log10(seconds)')
 
-        # Distance error heatmap (log scale)
+        # Mean relative acceleration error heatmap (log scale)
         # Avoid log10(0) by clipping.
         clipped = np.clip(de_grid, 1e-30, None)
         im2 = ax2.imshow(
@@ -422,7 +422,7 @@ def plot_fmm_grid_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, fi
             aspect='auto',
             interpolation='nearest',
         )
-        ax2.set_title('log10(Distance error) heatmap')
+        ax2.set_title('log10(Mean rel acc error) heatmap')
         ax2.set_xlabel('leaf')
         ax2.set_ylabel('p (order)')
         ax2.set_xticks(np.arange(len(unique_leaf)))
@@ -437,7 +437,7 @@ def plot_fmm_grid_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, fi
         ax3.scatter(dist_err[pareto_idx], runtime[pareto_idx], facecolors='none', edgecolors='black', s=90, linewidths=1.5, label='Pareto frontier')
         ax3.set_xscale('log')
         ax3.set_yscale('log')
-        ax3.set_xlabel('Distance error (Σ‖p−p_ref‖)')
+        ax3.set_xlabel('Mean rel acc error')
         ax3.set_ylabel('Runtime (s)')
         ax3.set_title('Runtime vs error (colored by p)')
         ax3.grid(True, linestyle='--', alpha=0.35)
@@ -484,7 +484,7 @@ def plot_fmm_leaf_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, fi
 
     eps = 1e-30
     ax2.plot(leaf, np.clip(dist_err, eps, None), 's-', linewidth=2.0, markersize=7,
-             color='#d62728', label='Distance error')
+             color='#d62728', label='Mean rel acc error')
     ax2.plot(leaf, np.clip(np.abs(energy_drift), eps, None), '^-', linewidth=2.0, markersize=7,
              color='#2ca02c', label='|Energy drift|')
     ax2.set_yscale('log')
@@ -558,7 +558,7 @@ def plot_fmm_depth_enhanced(data_file, output_file, fixed_bodies, fixed_nodes, f
 
     eps = 1e-30
     ax2.plot(x_fixed, np.clip(fixed_dist, eps, None), 's-', linewidth=2.0, markersize=7,
-             color='#d62728', label='Distance error')
+             color='#d62728', label='Mean rel acc error')
     ax2.plot(x_fixed, np.clip(np.abs(fixed_drift), eps, None), '^-', linewidth=2.0, markersize=7,
              color='#2ca02c', label='|Energy drift|')
     if auto_dist is not None:
@@ -611,7 +611,7 @@ def plot_fmm_adaptive_enhanced(data_file, output_file, fixed_bodies, fixed_nodes
     ax1.grid(True, linestyle='--', alpha=0.35)
 
     ax2 = ax1.twinx()
-    ax2.plot(adaptive, dist_err, 's--', linewidth=2.0, markersize=7, color='#9467bd', label='Distance Error')
+    ax2.plot(adaptive, dist_err, 's--', linewidth=2.0, markersize=7, color='#9467bd', label='Mean rel acc error')
     ax2.plot(adaptive, energy, 'd--', linewidth=2.0, markersize=7, color='#d62728', label='Energy Drift')
     ax2.plot(adaptive, rel_err, '^-', linewidth=2.0, markersize=7, color='#2ca02c', label='Relative Energy Error')
     ax2.set_ylabel('Distance / Energy / Relative Error', fontsize=12, fontweight='bold')

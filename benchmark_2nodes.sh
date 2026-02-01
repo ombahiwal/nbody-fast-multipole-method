@@ -9,101 +9,51 @@
 #SBATCH --nodes=2
 #SBATCH --exclusive
 
-set -e
-set -x
+compute_accuracy_error() {
+    local method=$1
+    local current_param=$2
+    compute_accuracy_error() {
+        local method=$1
+        local current_param=$2
+        local current_leaf=$3
+        local current_depth=$4
 
-# =============================================================================
-# Benchmark Script (2-node variant) - N-body Simulation Performance Testing
-# =============================================================================
-# This script mirrors benchmark.sh but constrains every run to at most two MPI
-# nodes. Use it when only two nodes are available or when reproducing Phase 1
-# requirements on smaller allocations.
-# =============================================================================
+        if [ "$validate_csv_enabled" = "0" ]; then
+            echo "na"
+            return
+        fi
 
-if [ -n "$SLURM_SUBMIT_DIR" ]; then
-    PROJECT_ROOT="$SLURM_SUBMIT_DIR"
-elif [ -n "${BASH_SOURCE[0]}" ]; then
-    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-else
-    PROJECT_ROOT="$(pwd)"
-fi
+        local validate_binary="$BUILD_DIR/validate_fmm"
+        if [ ! -x "$validate_binary" ]; then
+            echo "na"
+            return
+        fi
 
-cd "$PROJECT_ROOT" || {
-    echo "Error: Cannot change to project root directory: $PROJECT_ROOT" >&2
-    exit 1
-}
+        local args=("$validate_binary" --csv "$file" --n "$validate_csv_n" --sample "$validate_csv_sample" --seed "$validate_csv_seed" --softening "$softening")
+        if [ "$method" = "bh" ]; then
+            args+=(--theta "$current_param")
+        else
+            args+=(--p "$current_param" --leaf "$current_leaf" --depth "$current_depth" --near-radius "$fmm_near_radius")
+        fi
 
-if [ ! -f "CMakeLists.txt" ]; then
-    echo "Error: Must run from project root directory" >&2
-    exit 1
-fi
+        local output
+        output=$("${args[@]}" 2>/dev/null) || {
+            echo "na"
+            return
+        }
 
-file=${1:-"data/scenario2_300000.csv"}
-dt=${2:-"1h"}
-t_end=${3:-"1d"}
-vs=${4:-"1d"}
-theta=${5:-"1.05"}
-method=${6:-${METHOD:-"fmm"}}
-fmm_order=${7:-${FMM_ORDER:-"3"}}
-fmm_leaf=${8:-${FMM_LEAF:-"100"}}
-fmm_depth=${9:-${FMM_DEPTH:-"-1"}}
-
-# Optional FMM-only sweeps (disabled by default)
-sweep_fmm_leaf=${SWEEP_FMM_LEAF:-0}
-sweep_fmm_depth=${SWEEP_FMM_DEPTH:-0}
-sweep_fmm_grid=${SWEEP_FMM_GRID:-0}
-fmm_leaf_values=(${FMM_LEAF_VALUES:-"25 50 100 200"})
-fmm_depth_values=(${FMM_DEPTH_VALUES:-"-1 3 4 5"})
-fmm_order_values=(${FMM_ORDER_VALUES:-"2 3 4 5 6 7"})
-
-method=$(echo "$method" | tr '[:upper:]' '[:lower:]')
-if [ "$method" = "bh" ]; then
-    echo "Error: benchmark_2nodes.sh is FMM-only. Use benchmark/benchmark_compare_methods.sh for BH vs FMM comparisons." >&2
-    exit 1
-fi
-accuracy_label="order"
-fixed_accuracy="$fmm_order"
-
-if [[ "$file" != /* ]]; then
-    file="$PROJECT_ROOT/$file"
-fi
-
-if [ ! -f "$file" ]; then
-    echo "Error: Input file not found: $file" >&2
-    exit 1
-fi
-
-# Determine scenario save path (matches simulate's output naming)
-input_dir="$(dirname "$file")"
-input_filename="$(basename "$file")"
-input_stem="${input_filename%.*}"
-if [[ "$input_stem" == scenario1* ]]; then
-    scenario_base="scenario1"
-elif [[ "$input_stem" == scenario2* ]]; then
-    scenario_base="scenario2"
-else
-    scenario_base="$input_stem"
-fi
-scenario_save_path="$input_dir/${scenario_base}_save.csv"
-
-sanitized_file=$(basename "$file" .csv | tr -c 'A-Za-z0-9' '_')
-timestamp=$(date +%Y%m%d_%H%M%S)
-if [ "$method" = "bh" ]; then
-    accuracy_tag="theta_${theta}"
-else
-    accuracy_tag="p_${fmm_order}"
-fi
-benchmark_dir="$PROJECT_ROOT/benchmark/${sanitized_file}_2nodes_dt_${dt}_tend_${t_end}_vs_${vs}_${method}_${accuracy_tag}_$timestamp"
-mkdir -p "$benchmark_dir/vs_outputs"
-
-data_bodies_file="$benchmark_dir/data_bodies.dat"
-plot_bodies_file="$benchmark_dir/plot_bodies.png"
-
-data_threads_file="$benchmark_dir/data_threads.dat"
-plot_threads_file="$benchmark_dir/plot_threads.png"
-
-data_nodes_file="$benchmark_dir/data_nodes.dat"
+        local line
+        if [ "$method" = "bh" ]; then
+            line=$(echo "$output" | grep -m1 "BH : mean |a_bh-a_dir|")
+        else
+            line=$(echo "$output" | grep -m1 "FMM: mean |a_fmm-a_dir|")
+        fi
+        if [ -z "$line" ]; then
+            echo "na"
+            return
+        fi
+        echo "$line" | awk -F'= ' '{print $2}' | awk -F',' '{print $1}'
+    }
 plot_nodes_file="$benchmark_dir/plot_nodes.png"
 
 if [ "$method" = "bh" ]; then
@@ -131,21 +81,21 @@ echo "bodies nodes threads total_time" > "$data_bodies_file"
 echo "nodes threads total_time speedup efficiency" > "$data_threads_file"
 echo "threads nodes total_time speedup efficiency" > "$data_nodes_file"
 if [ "$method" = "bh" ]; then
-    echo "theta runtime distance_error energy_drift relative_energy_error" > "$data_accuracy_file"
+    echo "theta runtime mean_rel_err energy_drift relative_energy_error" > "$data_accuracy_file"
 else
-    echo "order runtime distance_error energy_drift relative_energy_error" > "$data_accuracy_file"
+    echo "order runtime mean_rel_err energy_drift relative_energy_error" > "$data_accuracy_file"
 fi
 
 if [ "$method" = "fmm" ] && [ "$sweep_fmm_leaf" != "0" ]; then
-    echo "leaf runtime distance_error energy_drift relative_energy_error" > "$data_leaf_file"
+    echo "leaf runtime mean_rel_err energy_drift relative_energy_error" > "$data_leaf_file"
 fi
 
 if [ "$method" = "fmm" ] && [ "$sweep_fmm_depth" != "0" ]; then
-    echo "depth runtime distance_error energy_drift relative_energy_error" > "$data_depth_file"
+    echo "depth runtime mean_rel_err energy_drift relative_energy_error" > "$data_depth_file"
 fi
 
 if [ "$method" = "fmm" ] && [ "$sweep_fmm_grid" != "0" ]; then
-    echo "order leaf runtime distance_error energy_drift relative_energy_error" > "$data_grid_file"
+    echo "order leaf runtime mean_rel_err energy_drift relative_energy_error" > "$data_grid_file"
 fi
 
 body_counts=(1000 10000 50000 100000 200000 300000)
@@ -239,75 +189,47 @@ run_simulation() {
     echo "$simulation_time $total_time $initial_energy $final_energy $energy_drift"
 }
 
-compute_distance_error() {
-    local reference_file=$1
-    local current_file=$2
+compute_accuracy_error() {
+    local method=$1
+    local current_param=$2
+    local current_leaf=$3
+    local current_depth=$4
 
-    if [ ! -f "$reference_file" ]; then
-        echo "Error: Reference state file not found: $reference_file" >&2
-        exit 1
+    if [ "$validate_csv_enabled" = "0" ]; then
+        echo "na"
+        return
     fi
 
-    if [ ! -f "$current_file" ]; then
-        echo "Error: Current state file not found: $current_file" >&2
-        exit 1
+    local validate_binary="$BUILD_DIR/validate_fmm"
+    if [ ! -x "$validate_binary" ]; then
+        echo "na"
+        return
     fi
 
-    python3 - "$reference_file" "$current_file" <<'PY'
-import csv
-import math
-import sys
+    local args=("$validate_binary" --csv "$file" --n "$validate_csv_n" --sample "$validate_csv_sample" --seed "$validate_csv_seed" --softening "$softening")
+    if [ "$method" = "bh" ]; then
+        args+=(--theta "$current_param")
+    else
+        args+=(--p "$current_param" --leaf "$current_leaf" --depth "$current_depth" --near-radius "$fmm_near_radius")
+    fi
 
-ref_path, current_path = sys.argv[1:3]
+    local output
+    output=$("${args[@]}" 2>/dev/null) || {
+        echo "na"
+        return
+    }
 
-required_columns = {"name", "x", "y", "z"}
-
-def load(path):
-    data = {}
-    with open(path, newline='') as handle:
-        reader = csv.DictReader(handle)
-        if reader.fieldnames is None:
-            raise SystemExit(f"Error: File {path} has no header.")
-        missing_cols = required_columns - set(reader.fieldnames)
-        if missing_cols:
-            raise SystemExit(f"Error: File {path} missing columns: {', '.join(sorted(missing_cols))}")
-        for row in reader:
-            name = row["name"]
-            data[name] = (
-                float(row["x"]),
-                float(row["y"]),
-                float(row["z"]),
-            )
-    return data
-
-reference = load(ref_path)
-current = load(current_path)
-
-missing_in_ref = sorted(name for name in current.keys() if name not in reference)
-missing_in_current = sorted(name for name in reference.keys() if name not in current)
-
-if missing_in_ref:
-    raise SystemExit(
-        f"Error: {len(missing_in_ref)} bodies present in current state but missing in reference. "
-        f"Examples: {', '.join(missing_in_ref[:5])}"
-    )
-
-if missing_in_current:
-    raise SystemExit(
-        f"Error: {len(missing_in_current)} bodies present in reference but missing in current state. "
-        f"Examples: {', '.join(missing_in_current[:5])}"
-    )
-
-total_distance = 0.0
-for name, (cx, cy, cz) in current.items():
-    rx, ry, rz = reference[name]
-    dx = cx - rx
-    dy = cy - ry
-    dz = cz - rz
-    total_distance += math.sqrt(dx * dx + dy * dy + dz * dz)
-
-print(f"{total_distance:.15e}")
-PY
+    local line
+    if [ "$method" = "bh" ]; then
+        line=$(echo "$output" | grep -m1 "BH : mean |a_bh-a_dir|")
+    else
+        line=$(echo "$output" | grep -m1 "FMM: mean |a_fmm-a_dir|")
+    fi
+    if [ -z "$line" ]; then
+        echo "na"
+        return
+    fi
+    echo "$line" | awk -F'= ' '{print $2}' | awk -F',' '{print $1}'
 }
 
 fixed_nodes=2
@@ -467,13 +389,8 @@ if [ "$reference_found" = false ]; then
     exit 1
 fi
 
-if [ ! -f "$scenario_save_path" ]; then
-    echo "Error: Expected final state file not found after reference run: $scenario_save_path" >&2
-    exit 1
-fi
-cp "$scenario_save_path" "$reference_state_file"
-distance_error_ref="0.0"
-echo "$reference_param $total_time_ref $distance_error_ref $energy_drift_ref 1.0" >> "$data_accuracy_file"
+mean_rel_err_ref=$(compute_accuracy_error "$method" "$reference_param" "$fmm_leaf" "$fmm_depth")
+echo "$reference_param $total_time_ref $mean_rel_err_ref $energy_drift_ref 1.0" >> "$data_accuracy_file"
 
 for current_param in "${sorted_accuracy_values[@]}"; do
     if [ "$current_param" = "$reference_param" ]; then
@@ -482,11 +399,8 @@ for current_param in "${sorted_accuracy_values[@]}"; do
     metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$current_param")
     total_time=$(echo "$metrics" | awk '{print $2}')
     energy_drift=$(echo "$metrics" | awk '{print $5}')
-    if [ ! -f "$scenario_save_path" ]; then
-        echo "Error: Expected final state file not found after ${accuracy_label}=$current_param run: $scenario_save_path" >&2
-        exit 1
-    fi
-    distance_error=$(compute_distance_error "$reference_state_file" "$scenario_save_path")
+
+    relative_error="na"
     if [ "$energy_drift" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
         if ! relative_error=$(
 python3 - "$energy_drift" "$energy_drift_ref" <<'PY' 2>/dev/null
@@ -503,10 +417,10 @@ PY
         ); then
             relative_error="na"
         fi
-    else
-        relative_error="na"
     fi
-    echo "$current_param $total_time $distance_error $energy_drift $relative_error" >> "$data_accuracy_file"
+
+    mean_rel_err=$(compute_accuracy_error "$method" "$current_param" "$fmm_leaf" "$fmm_depth")
+    echo "$current_param $total_time $mean_rel_err $energy_drift $relative_error" >> "$data_accuracy_file"
 done
 
 # =======================
@@ -537,12 +451,8 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_leaf" != "0" ]; then
         exit 1
     fi
 
-    if [ ! -f "$scenario_save_path" ]; then
-        echo "Error: Expected final state file not found after leaf reference run: $scenario_save_path" >&2
-        exit 1
-    fi
-    cp "$scenario_save_path" "$reference_leaf_state_file"
-    echo "$leaf_reference_param $total_time_ref 0.0 $energy_drift_ref 1.0" >> "$data_leaf_file"
+    mean_rel_err_ref=$(compute_accuracy_error "fmm" "$fmm_order" "$leaf_reference_param" "$fmm_depth")
+    echo "$leaf_reference_param $total_time_ref $mean_rel_err_ref $energy_drift_ref 1.0" >> "$data_leaf_file"
 
     for current_leaf in "${sorted_leaf_values[@]}"; do
         if [ "$current_leaf" = "$leaf_reference_param" ]; then
@@ -553,11 +463,7 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_leaf" != "0" ]; then
         total_time=$(echo "$metrics" | awk '{print $2}')
         energy_drift=$(echo "$metrics" | awk '{print $5}')
 
-        if [ ! -f "$scenario_save_path" ]; then
-            echo "Error: Expected final state file not found after leaf=$current_leaf run: $scenario_save_path" >&2
-            exit 1
-        fi
-        distance_error=$(compute_distance_error "$reference_leaf_state_file" "$scenario_save_path")
+        mean_rel_err=$(compute_accuracy_error "fmm" "$fmm_order" "$current_leaf" "$fmm_depth")
 
         relative_error="na"
         if [ "$energy_drift" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
@@ -577,7 +483,7 @@ PY
             fi
         fi
 
-        echo "$current_leaf $total_time $distance_error $energy_drift $relative_error" >> "$data_leaf_file"
+        echo "$current_leaf $total_time $mean_rel_err $energy_drift $relative_error" >> "$data_leaf_file"
     done
     fmm_leaf="$original_fmm_leaf"
 fi
@@ -626,12 +532,8 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_depth" != "0" ]; then
         exit 1
     fi
 
-    if [ ! -f "$scenario_save_path" ]; then
-        echo "Error: Expected final state file not found after depth reference run: $scenario_save_path" >&2
-        exit 1
-    fi
-    cp "$scenario_save_path" "$reference_depth_state_file"
-    echo "$depth_reference_param $total_time_ref 0.0 $energy_drift_ref 1.0" >> "$data_depth_file"
+    mean_rel_err_ref=$(compute_accuracy_error "fmm" "$fmm_order" "$fmm_leaf" "$depth_reference_param")
+    echo "$depth_reference_param $total_time_ref $mean_rel_err_ref $energy_drift_ref 1.0" >> "$data_depth_file"
 
     for current_depth in "${sorted_depth_values[@]}"; do
         if [ "$current_depth" = "$depth_reference_param" ]; then
@@ -642,11 +544,7 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_depth" != "0" ]; then
         total_time=$(echo "$metrics" | awk '{print $2}')
         energy_drift=$(echo "$metrics" | awk '{print $5}')
 
-        if [ ! -f "$scenario_save_path" ]; then
-            echo "Error: Expected final state file not found after depth=$current_depth run: $scenario_save_path" >&2
-            exit 1
-        fi
-        distance_error=$(compute_distance_error "$reference_depth_state_file" "$scenario_save_path")
+        mean_rel_err=$(compute_accuracy_error "fmm" "$fmm_order" "$fmm_leaf" "$current_depth")
 
         relative_error="na"
         if [ "$energy_drift" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
@@ -666,7 +564,7 @@ PY
             fi
         fi
 
-        echo "$current_depth $total_time $distance_error $energy_drift $relative_error" >> "$data_depth_file"
+        echo "$current_depth $total_time $mean_rel_err $energy_drift $relative_error" >> "$data_depth_file"
     done
     fmm_depth="$original_fmm_depth"
 fi
@@ -731,16 +629,16 @@ if [ -f "$data_accuracy_file" ] && [ $(wc -l < "$data_accuracy_file") -gt 1 ]; t
     gnuplot <<EOF
 set terminal pngcairo size 1200,800 enhanced font "Arial,12"
 set output "$plot_theta_file"
-set title "Runtime, Distance & Error vs. ${accuracy_label} (2 nodes)"
+set title "Runtime, Mean Rel Error & Drift vs. ${accuracy_label} (2 nodes)"
 set xlabel "${accuracy_label}"
 set ylabel "Runtime (s)"
-set y2label "Distance / Energy / Relative Error"
+set y2label "Mean Rel Err / Energy / Relative Error"
 set grid
 set key outside
 set ytics nomirror
 set y2tics
 plot "$data_accuracy_file" using 1:2 with linespoints title "Runtime" lc rgb "blue" pt 7 ps 1.5, \
-     "$data_accuracy_file" using 1:3 axes x1y2 with linespoints title "Distance Error" lc rgb "purple" pt 7 ps 1.5, \
+    "$data_accuracy_file" using 1:3 axes x1y2 with linespoints title "Mean Rel Err" lc rgb "purple" pt 7 ps 1.5, \
      "$data_accuracy_file" using 1:4 axes x1y2 with linespoints title "Energy Drift" lc rgb "red" pt 7 ps 1.5, \
      "$data_accuracy_file" using 1:5 axes x1y2 with linespoints title "Relative Energy Error" lc rgb "green" pt 7 ps 1.5
 EOF
@@ -750,16 +648,16 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_leaf" != "0" ] && [ -f "$data_leaf_fil
     gnuplot <<EOF
 set terminal pngcairo size 1200,800 enhanced font "Arial,12"
 set output "$plot_leaf_file"
-set title "Runtime, Distance & Error vs. FMM Leaf Size (2 nodes)"
+set title "Runtime, Mean Rel Error & Drift vs. FMM Leaf Size (2 nodes)"
 set xlabel "leaf"
 set ylabel "Runtime (s)"
-set y2label "Distance / Energy / Relative Error"
+set y2label "Mean Rel Err / Energy / Relative Error"
 set grid
 set key outside
 set ytics nomirror
 set y2tics
 plot "$data_leaf_file" using 1:2 with linespoints title "Runtime" lc rgb "blue" pt 7 ps 1.5, \
-     "$data_leaf_file" using 1:3 axes x1y2 with linespoints title "Distance Error" lc rgb "purple" pt 7 ps 1.5, \
+    "$data_leaf_file" using 1:3 axes x1y2 with linespoints title "Mean Rel Err" lc rgb "purple" pt 7 ps 1.5, \
      "$data_leaf_file" using 1:4 axes x1y2 with linespoints title "Energy Drift" lc rgb "red" pt 7 ps 1.5, \
      "$data_leaf_file" using 1:5 axes x1y2 with linespoints title "Relative Energy Error" lc rgb "green" pt 7 ps 1.5
 EOF
@@ -769,16 +667,16 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_depth" != "0" ] && [ -f "$data_depth_f
     gnuplot <<EOF
 set terminal pngcairo size 1200,800 enhanced font "Arial,12"
 set output "$plot_depth_file"
-set title "Runtime, Distance & Error vs. FMM Fixed Depth (2 nodes)"
+set title "Runtime, Mean Rel Error & Drift vs. FMM Fixed Depth (2 nodes)"
 set xlabel "depth"
 set ylabel "Runtime (s)"
-set y2label "Distance / Energy / Relative Error"
+set y2label "Mean Rel Err / Energy / Relative Error"
 set grid
 set key outside
 set ytics nomirror
 set y2tics
 plot "$data_depth_file" using 1:2 with linespoints title "Runtime" lc rgb "blue" pt 7 ps 1.5, \
-     "$data_depth_file" using 1:3 axes x1y2 with linespoints title "Distance Error" lc rgb "purple" pt 7 ps 1.5, \
+    "$data_depth_file" using 1:3 axes x1y2 with linespoints title "Mean Rel Err" lc rgb "purple" pt 7 ps 1.5, \
      "$data_depth_file" using 1:4 axes x1y2 with linespoints title "Energy Drift" lc rgb "red" pt 7 ps 1.5, \
      "$data_depth_file" using 1:5 axes x1y2 with linespoints title "Relative Energy Error" lc rgb "green" pt 7 ps 1.5
 EOF
@@ -817,12 +715,8 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_grid" != "0" ]; then
         exit 1
     fi
 
-    if [ ! -f "$scenario_save_path" ]; then
-        echo "Error: Expected final state file not found after grid reference run: $scenario_save_path" >&2
-        exit 1
-    fi
-    cp "$scenario_save_path" "$reference_grid_state_file"
-    echo "$grid_reference_p $grid_reference_leaf $total_time_ref 0.0 $energy_drift_ref 1.0" >> "$data_grid_file"
+    mean_rel_err_ref=$(compute_accuracy_error "fmm" "$grid_reference_p" "$grid_reference_leaf" "$fmm_depth")
+    echo "$grid_reference_p $grid_reference_leaf $total_time_ref $mean_rel_err_ref $energy_drift_ref 1.0" >> "$data_grid_file"
 
     for p in "${sorted_p_values[@]}"; do
         for leaf in "${sorted_leaf_values[@]}"; do
@@ -852,12 +746,8 @@ PY
                 fi
             fi
 
-            if [ ! -f "$scenario_save_path" ]; then
-                echo "Error: Expected final state file not found after p=$p leaf=$leaf run: $scenario_save_path" >&2
-                exit 1
-            fi
-            distance_error=$(compute_distance_error "$reference_grid_state_file" "$scenario_save_path")
-            echo "$p $leaf $total_time $distance_error $energy_drift $relative_error" >> "$data_grid_file"
+            mean_rel_err=$(compute_accuracy_error "fmm" "$p" "$leaf" "$fmm_depth")
+            echo "$p $leaf $total_time $mean_rel_err $energy_drift $relative_error" >> "$data_grid_file"
         done
     done
     fmm_leaf="$original_fmm_leaf"

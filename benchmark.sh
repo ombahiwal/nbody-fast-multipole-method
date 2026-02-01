@@ -86,17 +86,25 @@ fmm_depth=${9:-${FMM_DEPTH:-"-1"}}
 fmm_adaptive_default=${FMM_ADAPTIVE:-0}
 fmm_theta=${FMM_THETA:-"0.5"}
 fmm_adaptive_theta=${FMM_ADAPTIVE_THETA:-"0.8"}
+fmm_adaptive_task_depth=${FMM_ADAPTIVE_TASK_DEPTH:-"-1"}
 fmm_leaf_adaptive=${FMM_LEAF_ADAPTIVE:-"200"}
 fmm_depth_adaptive=${FMM_DEPTH_ADAPTIVE:-"$fmm_depth"}
 fmm_leaf_auto=${FMM_LEAF_AUTO:-0}
 min_fmm_depth=${MIN_FMM_DEPTH:-"5"}
 warn_shallow_depth=${WARN_SHALLOW_DEPTH:-1}
+softening=${SOFTENING:-"1e-11"}
+fmm_near_radius=${FMM_NEAR_RADIUS:-1}
+validate_csv_enabled=${VALIDATE_CSV:-1}
+validate_csv_n=${VALIDATE_N:-2000}
+validate_csv_sample=${VALIDATE_SAMPLE:-500}
+validate_csv_seed=${VALIDATE_SEED:-42}
 
 # Optional FMM-only sweeps (enabled by default)
 sweep_fmm_leaf=${SWEEP_FMM_LEAF:-1}
 sweep_fmm_depth=${SWEEP_FMM_DEPTH:-1}
 sweep_fmm_grid=${SWEEP_FMM_GRID:-1}
 sweep_fmm_adaptive=${SWEEP_FMM_ADAPTIVE:-1}
+compare_fmm_modes=${COMPARE_FMM_MODES:-1}
 fmm_leaf_values=(${FMM_LEAF_VALUES:-"100 200 400"})
 fmm_depth_values=(${FMM_DEPTH_VALUES:-"-1 3 4 5"})
 fmm_order_values=(${FMM_ORDER_VALUES:-"3 4 5"})
@@ -241,6 +249,23 @@ plot_threads_file="$benchmark_dir/plot_threads.png"
 data_nodes_file="$benchmark_dir/data_nodes.dat"
 plot_nodes_file="$benchmark_dir/plot_nodes.png"
 
+# Optional FMM uniform vs adaptive comparison outputs
+data_bodies_uniform_file="$benchmark_dir/data_bodies_uniform.dat"
+data_bodies_adaptive_file="$benchmark_dir/data_bodies_adaptive.dat"
+data_threads_uniform_file="$benchmark_dir/data_threads_uniform.dat"
+data_threads_adaptive_file="$benchmark_dir/data_threads_adaptive.dat"
+data_nodes_uniform_file="$benchmark_dir/data_nodes_uniform.dat"
+data_nodes_adaptive_file="$benchmark_dir/data_nodes_adaptive.dat"
+plot_bodies_compare_file="$benchmark_dir/plot_bodies_fmm_compare.png"
+plot_threads_compare_file="$benchmark_dir/plot_threads_fmm_compare.png"
+plot_nodes_compare_file="$benchmark_dir/plot_nodes_fmm_compare.png"
+plot_bodies_uniform_file="$benchmark_dir/plot_bodies_fmm_uniform.png"
+plot_bodies_adaptive_file="$benchmark_dir/plot_bodies_fmm_adaptive.png"
+plot_threads_uniform_file="$benchmark_dir/plot_threads_fmm_uniform.png"
+plot_threads_adaptive_file="$benchmark_dir/plot_threads_fmm_adaptive.png"
+plot_nodes_uniform_file="$benchmark_dir/plot_nodes_fmm_uniform.png"
+plot_nodes_adaptive_file="$benchmark_dir/plot_nodes_fmm_adaptive.png"
+
 if [ "$method" = "bh" ]; then
     data_accuracy_file="$benchmark_dir/data_theta.dat"
 else
@@ -248,6 +273,12 @@ else
 fi
 plot_theta_file="$benchmark_dir/plot_theta.png"
 reference_state_file="$benchmark_dir/${scenario_base}_${accuracy_label}_reference.csv"
+
+# Optional separate accuracy sweep outputs for uniform/adaptive FMM
+data_accuracy_uniform_file="$benchmark_dir/data_order_uniform.dat"
+data_accuracy_adaptive_file="$benchmark_dir/data_order_adaptive.dat"
+plot_accuracy_uniform_file="$benchmark_dir/plot_order_uniform.png"
+plot_accuracy_adaptive_file="$benchmark_dir/plot_order_adaptive.png"
 
 # Weak scaling outputs
 data_weak_file="$benchmark_dir/data_weak.dat"
@@ -276,24 +307,38 @@ echo "nodes threads simulation_time speedup efficiency" > "$data_threads_file"
 echo "threads nodes simulation_time speedup efficiency" > "$data_nodes_file"
 echo "nodes threads bodies simulation_time" > "$data_weak_file"
 if [ "$method" = "bh" ]; then
-    echo "theta runtime distance_error energy_drift relative_energy_error" > "$data_accuracy_file"
+    echo "theta runtime mean_rel_err energy_drift relative_energy_error" > "$data_accuracy_file"
 else
-    echo "order runtime distance_error energy_drift relative_energy_error" > "$data_accuracy_file"
+    echo "order runtime mean_rel_err energy_drift relative_energy_error" > "$data_accuracy_file"
+fi
+
+if [ "$method" = "fmm" ] && [ "$compare_fmm_modes" != "0" ]; then
+    echo "order runtime mean_rel_err energy_drift relative_energy_error" > "$data_accuracy_uniform_file"
+    echo "order runtime mean_rel_err energy_drift relative_energy_error" > "$data_accuracy_adaptive_file"
 fi
 
 if [ "$method" = "fmm" ] && [ "$sweep_fmm_leaf" != "0" ]; then
-    echo "leaf runtime distance_error energy_drift relative_energy_error" > "$data_leaf_file"
+    echo "leaf runtime mean_rel_err energy_drift relative_energy_error" > "$data_leaf_file"
 fi
 
 if [ "$method" = "fmm" ] && [ "$sweep_fmm_depth" != "0" ]; then
-    echo "depth runtime distance_error energy_drift relative_energy_error" > "$data_depth_file"
+    echo "depth runtime mean_rel_err energy_drift relative_energy_error" > "$data_depth_file"
 fi
 
 if [ "$method" = "fmm" ] && [ "$sweep_fmm_grid" != "0" ]; then
-    echo "order leaf runtime distance_error energy_drift relative_energy_error" > "$data_grid_file"
+    echo "order leaf runtime mean_rel_err energy_drift relative_energy_error" > "$data_grid_file"
 fi
 if [ "$method" = "fmm" ] && [ "$sweep_fmm_adaptive" != "0" ]; then
-    echo "adaptive_theta runtime distance_error energy_drift relative_energy_error" > "$data_adaptive_file"
+    echo "adaptive_theta runtime mean_rel_err energy_drift relative_energy_error" > "$data_adaptive_file"
+fi
+
+if [ "$method" = "fmm" ] && [ "$compare_fmm_modes" != "0" ]; then
+    echo "bodies nodes threads simulation_time" > "$data_bodies_uniform_file"
+    echo "bodies nodes threads simulation_time" > "$data_bodies_adaptive_file"
+    echo "nodes threads simulation_time speedup efficiency" > "$data_threads_uniform_file"
+    echo "nodes threads simulation_time speedup efficiency" > "$data_threads_adaptive_file"
+    echo "threads nodes simulation_time speedup efficiency" > "$data_nodes_uniform_file"
+    echo "threads nodes simulation_time speedup efficiency" > "$data_nodes_adaptive_file"
 fi
 
 # Parameter Ranges
@@ -519,75 +564,52 @@ select_runtime() {
     fi
 }
 
-compute_distance_error() {
-    local reference_file=$1
-    local current_file=$2
+compute_accuracy_error() {
+    local method=$1
+    local current_param=$2
+    local current_leaf=$3
+    local current_depth=$4
+    local adaptive_flag=${5:-0}
+    local adaptive_theta_override=${6:-$fmm_adaptive_theta}
 
-    if [ ! -f "$reference_file" ]; then
-        echo "Error: Reference state file not found: $reference_file" >&2
-        exit 1
+    if [ "$validate_csv_enabled" = "0" ]; then
+        echo "na"
+        return
     fi
 
-    if [ ! -f "$current_file" ]; then
-        echo "Error: Current state file not found: $current_file" >&2
-        exit 1
+    local validate_binary="$BUILD_DIR/validate_fmm"
+    if [ ! -x "$validate_binary" ]; then
+        echo "na"
+        return
     fi
 
-    python3 - "$reference_file" "$current_file" <<'PY'
-import csv
-import math
-import sys
+    local args=("$validate_binary" --csv "$file" --n "$validate_csv_n" --sample "$validate_csv_sample" --seed "$validate_csv_seed" --softening "$softening")
+    if [ "$method" = "bh" ]; then
+        args+=(--theta "$current_param")
+    else
+        args+=(--p "$current_param" --leaf "$current_leaf" --depth "$current_depth" --near-radius "$fmm_near_radius")
+        if [ "$adaptive_flag" != "0" ]; then
+            args+=(--adaptive --adaptive-theta "$adaptive_theta_override" --adaptive-task-depth "$fmm_adaptive_task_depth")
+        fi
+    fi
 
-ref_path, current_path = sys.argv[1:3]
+    local output
+    output=$("${args[@]}" 2>/dev/null) || {
+        echo "na"
+        return
+    }
 
-required_columns = {"name", "x", "y", "z"}
-
-def load(path):
-    data = {}
-    with open(path, newline='') as handle:
-        reader = csv.DictReader(handle)
-        if reader.fieldnames is None:
-            raise SystemExit(f"Error: File {path} has no header.")
-        missing_cols = required_columns - set(reader.fieldnames)
-        if missing_cols:
-            raise SystemExit(f"Error: File {path} missing columns: {', '.join(sorted(missing_cols))}")
-        for row in reader:
-            name = row["name"]
-            data[name] = (
-                float(row["x"]),
-                float(row["y"]),
-                float(row["z"]),
-            )
-    return data
-
-reference = load(ref_path)
-current = load(current_path)
-
-missing_in_ref = sorted(name for name in current.keys() if name not in reference)
-missing_in_current = sorted(name for name in reference.keys() if name not in current)
-
-if missing_in_ref:
-    raise SystemExit(
-        f"Error: {len(missing_in_ref)} bodies present in current state but missing in reference. "
-        f"Examples: {', '.join(missing_in_ref[:5])}"
-    )
-
-if missing_in_current:
-    raise SystemExit(
-        f"Error: {len(missing_in_current)} bodies present in reference but missing in current state. "
-        f"Examples: {', '.join(missing_in_current[:5])}"
-    )
-
-total_distance = 0.0
-for name, (cx, cy, cz) in current.items():
-    rx, ry, rz = reference[name]
-    dx = cx - rx
-    dy = cy - ry
-    dz = cz - rz
-    total_distance += math.sqrt(dx * dx + dy * dy + dz * dz)
-
-print(f"{total_distance:.15e}")
-PY
+    local line
+    if [ "$method" = "bh" ]; then
+        line=$(echo "$output" | grep -m1 "BH : mean |a_bh-a_dir|")
+    else
+        line=$(echo "$output" | grep -m1 "FMM: mean |a_fmm-a_dir|")
+    fi
+    if [ -z "$line" ]; then
+        echo "na"
+        return
+    fi
+    echo "$line" | awk -F'= ' '{print $2}' | awk -F',' '{print $1}'
 }
 
 # =======================
@@ -762,6 +784,192 @@ if [ "$weak_scale_enabled" != "0" ]; then
 fi
 
 # =======================
+# Optional Phase 3c: Uniform vs Adaptive FMM runtime comparison
+# =======================
+if [ "$method" = "fmm" ] && [ "$compare_fmm_modes" != "0" ]; then
+    echo "Starting Phase 3c: Uniform vs Adaptive FMM runtime comparison"
+
+    # Bodies sweep (fixed nodes/threads)
+    for bodies in "${body_counts[@]}"; do
+        metrics_uniform=$(run_simulation "$bodies" "$fixed_nodes" "$fixed_threads" "$fixed_param" 0 1)
+        runtime_uniform=$(select_runtime "$metrics_uniform")
+        echo "$bodies $fixed_nodes $fixed_threads $runtime_uniform" >> "$data_bodies_uniform_file"
+
+        metrics_adaptive=$(run_simulation "$bodies" "$fixed_nodes" "$fixed_threads" "$fixed_param" 1 1 "$fmm_adaptive_theta")
+        runtime_adaptive=$(select_runtime "$metrics_adaptive")
+        echo "$bodies $fixed_nodes $fixed_threads $runtime_adaptive" >> "$data_bodies_adaptive_file"
+    done
+
+    # Threads sweep (fixed bodies/nodes)
+    threads_base_time_uniform=""
+    threads_base_time_adaptive=""
+    for threads in "${thread_counts[@]}"; do
+        metrics_uniform=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$threads" "$fixed_param" 0 1)
+        runtime_uniform=$(select_runtime "$metrics_uniform")
+        if [ -z "$threads_base_time_uniform" ] && [ "$runtime_uniform" != "na" ]; then
+            threads_base_time_uniform="$runtime_uniform"
+        fi
+        speedup_uniform="na"
+        efficiency_uniform="na"
+        if [ -n "$threads_base_time_uniform" ] && [ "$threads_base_time_uniform" != "na" ] && [ "$runtime_uniform" != "na" ]; then
+            if speedup_uniform=$(python3 - "$threads_base_time_uniform" "$runtime_uniform" <<'PY' 2>/dev/null
+import sys
+try:
+    base = float(sys.argv[1])
+    current = float(sys.argv[2])
+    if current == 0.0:
+        raise ZeroDivisionError
+    print(f"{base / current:.6f}")
+except Exception:
+    raise SystemExit(1)
+PY
+            ); then
+                efficiency_uniform=$(python3 - "$speedup_uniform" "$threads" <<'PY' 2>/dev/null
+import sys
+try:
+    speedup = float(sys.argv[1])
+    threads = float(sys.argv[2])
+    if threads == 0.0:
+        raise ZeroDivisionError
+    print(f"{(speedup / threads) * 100.0:.6f}")
+except Exception:
+    raise SystemExit(1)
+PY
+                )
+            else
+                speedup_uniform="na"
+                efficiency_uniform="na"
+            fi
+        fi
+        echo "$fixed_nodes $threads $runtime_uniform $speedup_uniform $efficiency_uniform" >> "$data_threads_uniform_file"
+
+        metrics_adaptive=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$threads" "$fixed_param" 1 1 "$fmm_adaptive_theta")
+        runtime_adaptive=$(select_runtime "$metrics_adaptive")
+        if [ -z "$threads_base_time_adaptive" ] && [ "$runtime_adaptive" != "na" ]; then
+            threads_base_time_adaptive="$runtime_adaptive"
+        fi
+        speedup_adaptive="na"
+        efficiency_adaptive="na"
+        if [ -n "$threads_base_time_adaptive" ] && [ "$threads_base_time_adaptive" != "na" ] && [ "$runtime_adaptive" != "na" ]; then
+            if speedup_adaptive=$(python3 - "$threads_base_time_adaptive" "$runtime_adaptive" <<'PY' 2>/dev/null
+import sys
+try:
+    base = float(sys.argv[1])
+    current = float(sys.argv[2])
+    if current == 0.0:
+        raise ZeroDivisionError
+    print(f"{base / current:.6f}")
+except Exception:
+    raise SystemExit(1)
+PY
+            ); then
+                efficiency_adaptive=$(python3 - "$speedup_adaptive" "$threads" <<'PY' 2>/dev/null
+import sys
+try:
+    speedup = float(sys.argv[1])
+    threads = float(sys.argv[2])
+    if threads == 0.0:
+        raise ZeroDivisionError
+    print(f"{(speedup / threads) * 100.0:.6f}")
+except Exception:
+    raise SystemExit(1)
+PY
+                )
+            else
+                speedup_adaptive="na"
+                efficiency_adaptive="na"
+            fi
+        fi
+        echo "$fixed_nodes $threads $runtime_adaptive $speedup_adaptive $efficiency_adaptive" >> "$data_threads_adaptive_file"
+    done
+
+    # Nodes sweep (fixed bodies/threads)
+    nodes_base_time_uniform=""
+    nodes_base_time_adaptive=""
+    for nodes in "${node_counts[@]}"; do
+        metrics_uniform=$(run_simulation "$fixed_bodies" "$nodes" "$fixed_threads" "$fixed_param" 0 1)
+        runtime_uniform=$(select_runtime "$metrics_uniform")
+        if [ -z "$nodes_base_time_uniform" ] && [ "$runtime_uniform" != "na" ]; then
+            nodes_base_time_uniform="$runtime_uniform"
+        fi
+        speedup_uniform="na"
+        efficiency_uniform="na"
+        if [ -n "$nodes_base_time_uniform" ] && [ "$nodes_base_time_uniform" != "na" ] && [ "$runtime_uniform" != "na" ]; then
+            if speedup_uniform=$(python3 - "$nodes_base_time_uniform" "$runtime_uniform" <<'PY' 2>/dev/null
+import sys
+try:
+    base = float(sys.argv[1])
+    current = float(sys.argv[2])
+    if current == 0.0:
+        raise ZeroDivisionError
+    print(f"{base / current:.6f}")
+except Exception:
+    raise SystemExit(1)
+PY
+            ); then
+                efficiency_uniform=$(python3 - "$speedup_uniform" "$nodes" <<'PY' 2>/dev/null
+import sys
+try:
+    speedup = float(sys.argv[1])
+    nodes = float(sys.argv[2])
+    if nodes == 0.0:
+        raise ZeroDivisionError
+    print(f"{(speedup / nodes) * 100.0:.6f}")
+except Exception:
+    raise SystemExit(1)
+PY
+                )
+            else
+                speedup_uniform="na"
+                efficiency_uniform="na"
+            fi
+        fi
+        echo "$fixed_threads $nodes $runtime_uniform $speedup_uniform $efficiency_uniform" >> "$data_nodes_uniform_file"
+
+        metrics_adaptive=$(run_simulation "$fixed_bodies" "$nodes" "$fixed_threads" "$fixed_param" 1 1 "$fmm_adaptive_theta")
+        runtime_adaptive=$(select_runtime "$metrics_adaptive")
+        if [ -z "$nodes_base_time_adaptive" ] && [ "$runtime_adaptive" != "na" ]; then
+            nodes_base_time_adaptive="$runtime_adaptive"
+        fi
+        speedup_adaptive="na"
+        efficiency_adaptive="na"
+        if [ -n "$nodes_base_time_adaptive" ] && [ "$nodes_base_time_adaptive" != "na" ] && [ "$runtime_adaptive" != "na" ]; then
+            if speedup_adaptive=$(python3 - "$nodes_base_time_adaptive" "$runtime_adaptive" <<'PY' 2>/dev/null
+import sys
+try:
+    base = float(sys.argv[1])
+    current = float(sys.argv[2])
+    if current == 0.0:
+        raise ZeroDivisionError
+    print(f"{base / current:.6f}")
+except Exception:
+    raise SystemExit(1)
+PY
+            ); then
+                efficiency_adaptive=$(python3 - "$speedup_adaptive" "$nodes" <<'PY' 2>/dev/null
+import sys
+try:
+    speedup = float(sys.argv[1])
+    nodes = float(sys.argv[2])
+    if nodes == 0.0:
+        raise ZeroDivisionError
+    print(f"{(speedup / nodes) * 100.0:.6f}")
+except Exception:
+    raise SystemExit(1)
+PY
+                )
+            else
+                speedup_adaptive="na"
+                efficiency_adaptive="na"
+            fi
+        fi
+        echo "$fixed_threads $nodes $runtime_adaptive $speedup_adaptive $efficiency_adaptive" >> "$data_nodes_adaptive_file"
+    done
+
+    echo "Phase 3c completed."
+fi
+
+# =======================
 # Phase 4: Runtime and Energy Drift vs. Accuracy
 # =======================
 echo "Starting Phase 4: Runtime and Energy Drift vs. $accuracy_label"
@@ -790,7 +998,7 @@ fi
 reference_found=false
 for attempt_param in "${attempt_values[@]}"; do
     echo "Attempting reference run with $accuracy_label: $attempt_param"
-    metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$attempt_param" "$fmm_adaptive_default" 0)
+    metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$attempt_param" "$fmm_adaptive_default" 1)
     simulation_time_ref=$(echo "$metrics_ref" | awk '{print $1}')
     total_time_ref=$(echo "$metrics_ref" | awk '{print $2}')
     runtime_ref=$(select_runtime "$metrics_ref")
@@ -819,16 +1027,26 @@ fi
 
 echo "Reference run completed: $accuracy_label=$reference_param, RUNTIME=$runtime_ref, ENERGY_DRIFT=$energy_drift_ref"
 
-if [ ! -f "$scenario_save_path" ]; then
-    echo "Error: Expected final state file not found after reference run: $scenario_save_path" >&2
-    exit 1
+# Compute direct-sum sampled accuracy for the reference configuration.
+if [ "$method" = "fmm" ]; then
+    if [ "$fmm_adaptive_default" != "0" ]; then
+        validate_leaf="$fmm_leaf_adaptive"
+        validate_depth="$fmm_depth_adaptive"
+    else
+        validate_leaf="$fmm_leaf"
+        validate_depth="$fmm_depth"
+    fi
+else
+    validate_leaf="$fmm_leaf"
+    validate_depth="$fmm_depth"
 fi
-cp "$scenario_save_path" "$reference_state_file"
-echo "Reference final state captured at $reference_state_file"
+mean_rel_err_ref=$(compute_accuracy_error "$method" "$reference_param" "$validate_leaf" "$validate_depth" "$fmm_adaptive_default" "$fmm_adaptive_theta")
 
 # Record reference metrics with baseline errors (relative error = 1.0 for baseline)
-distance_error_ref="0.0"
-echo "$reference_param $runtime_ref $distance_error_ref $energy_drift_ref 1.0" >> "$data_accuracy_file"
+echo "$reference_param $runtime_ref $mean_rel_err_ref $energy_drift_ref 1.0" >> "$data_accuracy_file"
+if [ "$method" = "fmm" ] && [ "$compare_fmm_modes" != "0" ]; then
+    echo "$reference_param $runtime_ref $mean_rel_err_ref $energy_drift_ref 1.0" >> "$data_accuracy_uniform_file"
+fi
 
 # Run simulations for other accuracy values (skip the reference since we already ran it)
 for current_param in "${sorted_accuracy_values[@]}"; do
@@ -837,7 +1055,7 @@ for current_param in "${sorted_accuracy_values[@]}"; do
     fi
     echo "Running benchmark simulation with $accuracy_label: $current_param"
 
-    metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$current_param" "$fmm_adaptive_default" 0)
+    metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$current_param" "$fmm_adaptive_default" 1)
     simulation_time=$(echo "$metrics" | awk '{print $1}')
     total_time=$(echo "$metrics" | awk '{print $2}')
     runtime=$(select_runtime "$metrics")
@@ -869,18 +1087,87 @@ PY
         relative_error="na"
     fi
 
-    if [ ! -f "$scenario_save_path" ]; then
-        echo "Error: Expected final state file not found after $accuracy_label=$current_param run: $scenario_save_path" >&2
-        exit 1
+    mean_rel_err=$(compute_accuracy_error "$method" "$current_param" "$validate_leaf" "$validate_depth" "$fmm_adaptive_default" "$fmm_adaptive_theta")
+
+    echo "$accuracy_label: $current_param, RUNTIME: $runtime, Mean Rel Err: $mean_rel_err, Energy Drift: $energy_drift, Relative Error: $relative_error"
+
+    echo "$current_param $runtime $mean_rel_err $energy_drift $relative_error" >> "$data_accuracy_file"
+    if [ "$method" = "fmm" ] && [ "$compare_fmm_modes" != "0" ]; then
+        echo "$current_param $runtime $mean_rel_err $energy_drift $relative_error" >> "$data_accuracy_uniform_file"
     fi
-    distance_error=$(compute_distance_error "$reference_state_file" "$scenario_save_path")
-
-    echo "$accuracy_label: $current_param, RUNTIME: $runtime, Distance Error: $distance_error, Energy Drift: $energy_drift, Relative Error: $relative_error"
-
-    echo "$current_param $runtime $distance_error $energy_drift $relative_error" >> "$data_accuracy_file"
 done
 
 echo "Phase 4 completed."
+
+# =======================
+# Optional Phase 4b: Accuracy sweep for adaptive FMM (separate plots)
+# =======================
+if [ "$method" = "fmm" ] && [ "$compare_fmm_modes" != "0" ]; then
+    echo "Starting Phase 4b: Runtime and Error vs. order (adaptive FMM)"
+
+    sorted_accuracy_values=($(printf "%s\n" "${accuracy_values[@]}" | sort -n))
+    last_index=$((${#sorted_accuracy_values[@]} - 1))
+    reference_param=${sorted_accuracy_values[$last_index]}
+    attempt_values=()
+    for ((i=last_index; i>=0; i--)); do
+        attempt_values+=("${sorted_accuracy_values[$i]}")
+    done
+
+    reference_found=false
+    for attempt_param in "${attempt_values[@]}"; do
+        echo "Attempting adaptive reference run with order=$attempt_param"
+        metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$attempt_param" 1 1 "$fmm_adaptive_theta")
+        runtime_ref=$(select_runtime "$metrics_ref")
+        energy_drift_ref=$(echo "$metrics_ref" | awk '{print $5}')
+        if [ "$runtime_ref" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
+            reference_param=$attempt_param
+            reference_found=true
+            break
+        fi
+        echo "Warning: adaptive reference run failed for order=$attempt_param, trying next value..." >&2
+    done
+
+    if [ "$reference_found" = false ]; then
+        echo "Error: Could not find a valid adaptive reference run." >&2
+        exit 1
+    fi
+
+    mean_rel_err_ref=$(compute_accuracy_error "fmm" "$reference_param" "$fmm_leaf_adaptive" "$fmm_depth_adaptive" 1 "$fmm_adaptive_theta")
+    echo "$reference_param $runtime_ref $mean_rel_err_ref $energy_drift_ref 1.0" >> "$data_accuracy_adaptive_file"
+
+    for current_param in "${sorted_accuracy_values[@]}"; do
+        if [ "$current_param" = "$reference_param" ]; then
+            continue
+        fi
+        echo "Running adaptive accuracy sweep with order=$current_param"
+        metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$current_param" 1 1 "$fmm_adaptive_theta")
+        runtime=$(select_runtime "$metrics")
+        energy_drift=$(echo "$metrics" | awk '{print $5}')
+
+        relative_error="na"
+        if [ "$energy_drift" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
+            if ! relative_error=$(python3 - "$energy_drift" "$energy_drift_ref" <<'PY' 2>/dev/null
+import sys
+try:
+    current = float(sys.argv[1])
+    reference = float(sys.argv[2])
+    if reference == 0.0:
+        raise ZeroDivisionError
+    print(f"{current / reference:.6f}")
+except Exception:
+    raise SystemExit(1)
+PY
+            ); then
+                relative_error="na"
+            fi
+        fi
+
+        mean_rel_err=$(compute_accuracy_error "fmm" "$current_param" "$fmm_leaf_adaptive" "$fmm_depth_adaptive" 1 "$fmm_adaptive_theta")
+        echo "$current_param $runtime $mean_rel_err $energy_drift $relative_error" >> "$data_accuracy_adaptive_file"
+    done
+
+    echo "Phase 4b completed."
+fi
 
 # =======================
 # Optional: Small-N direct validation for FMM
@@ -945,7 +1232,7 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_leaf" != "0" ]; then
     for attempt_leaf in "${sorted_leaf_values[@]}"; do
         echo "Attempting leaf reference run with leaf=$attempt_leaf"
         fmm_leaf="$attempt_leaf"
-        metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" "$fmm_adaptive_default" 0)
+        metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" "$fmm_adaptive_default" 1)
         simulation_time_ref=$(echo "$metrics_ref" | awk '{print $1}')
         total_time_ref=$(echo "$metrics_ref" | awk '{print $2}')
         runtime_ref=$(select_runtime "$metrics_ref")
@@ -963,12 +1250,8 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_leaf" != "0" ]; then
         exit 1
     fi
 
-    if [ ! -f "$scenario_save_path" ]; then
-        echo "Error: Expected final state file not found after leaf reference run: $scenario_save_path" >&2
-        exit 1
-    fi
-    cp "$scenario_save_path" "$reference_leaf_state_file"
-    echo "$leaf_reference_param $runtime_ref 0.0 $energy_drift_ref 1.0" >> "$data_leaf_file"
+    mean_rel_err_ref=$(compute_accuracy_error "fmm" "$fmm_order" "$leaf_reference_param" "$fmm_depth" "$fmm_adaptive_default" "$fmm_adaptive_theta")
+    echo "$leaf_reference_param $runtime_ref $mean_rel_err_ref $energy_drift_ref 1.0" >> "$data_leaf_file"
 
     for current_leaf in "${sorted_leaf_values[@]}"; do
         if [ "$current_leaf" = "$leaf_reference_param" ]; then
@@ -977,7 +1260,7 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_leaf" != "0" ]; then
         echo "Running leaf sweep with leaf=$current_leaf"
         fmm_leaf="$current_leaf"
 
-        metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" "$fmm_adaptive_default" 0)
+        metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" "$fmm_adaptive_default" 1)
         total_time=$(echo "$metrics" | awk '{print $2}')
         runtime=$(select_runtime "$metrics")
         energy_drift=$(echo "$metrics" | awk '{print $5}')
@@ -1000,12 +1283,8 @@ PY
             fi
         fi
 
-        if [ ! -f "$scenario_save_path" ]; then
-            echo "Error: Expected final state file not found after leaf=$current_leaf run: $scenario_save_path" >&2
-            exit 1
-        fi
-        distance_error=$(compute_distance_error "$reference_leaf_state_file" "$scenario_save_path")
-        echo "$current_leaf $runtime $distance_error $energy_drift $relative_error" >> "$data_leaf_file"
+        mean_rel_err=$(compute_accuracy_error "fmm" "$fmm_order" "$current_leaf" "$fmm_depth" "$fmm_adaptive_default" "$fmm_adaptive_theta")
+        echo "$current_leaf $runtime $mean_rel_err $energy_drift $relative_error" >> "$data_leaf_file"
     done
 
     fmm_leaf="$original_fmm_leaf"
@@ -1030,7 +1309,7 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_depth" != "0" ]; then
         fi
         echo "Attempting depth reference run with depth=$attempt_depth"
         fmm_depth="$attempt_depth"
-        metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" "$fmm_adaptive_default" 0)
+        metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" "$fmm_adaptive_default" 1)
         simulation_time_ref=$(echo "$metrics_ref" | awk '{print $1}')
         total_time_ref=$(echo "$metrics_ref" | awk '{print $2}')
         runtime_ref=$(select_runtime "$metrics_ref")
@@ -1047,7 +1326,7 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_depth" != "0" ]; then
     if [ "$depth_reference_found" = false ] && printf "%s\n" "${sorted_depth_values[@]}" | grep -qx "-1"; then
         echo "Falling back to depth=-1 (auto) as reference"
         fmm_depth="-1"
-        metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" "$fmm_adaptive_default" 0)
+        metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" "$fmm_adaptive_default" 1)
         simulation_time_ref=$(echo "$metrics_ref" | awk '{print $1}')
         total_time_ref=$(echo "$metrics_ref" | awk '{print $2}')
         runtime_ref=$(select_runtime "$metrics_ref")
@@ -1063,12 +1342,8 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_depth" != "0" ]; then
         exit 1
     fi
 
-    if [ ! -f "$scenario_save_path" ]; then
-        echo "Error: Expected final state file not found after depth reference run: $scenario_save_path" >&2
-        exit 1
-    fi
-    cp "$scenario_save_path" "$reference_depth_state_file"
-    echo "$depth_reference_param $runtime_ref 0.0 $energy_drift_ref 1.0" >> "$data_depth_file"
+    mean_rel_err_ref=$(compute_accuracy_error "fmm" "$fmm_order" "$fmm_leaf" "$depth_reference_param" "$fmm_adaptive_default" "$fmm_adaptive_theta")
+    echo "$depth_reference_param $runtime_ref $mean_rel_err_ref $energy_drift_ref 1.0" >> "$data_depth_file"
 
     for current_depth in "${sorted_depth_values[@]}"; do
         if [ "$current_depth" = "$depth_reference_param" ]; then
@@ -1077,7 +1352,7 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_depth" != "0" ]; then
         echo "Running depth sweep with depth=$current_depth"
         fmm_depth="$current_depth"
 
-        metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" "$fmm_adaptive_default" 0)
+        metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" "$fmm_adaptive_default" 1)
         total_time=$(echo "$metrics" | awk '{print $2}')
         runtime=$(select_runtime "$metrics")
         energy_drift=$(echo "$metrics" | awk '{print $5}')
@@ -1100,12 +1375,8 @@ PY
             fi
         fi
 
-        if [ ! -f "$scenario_save_path" ]; then
-            echo "Error: Expected final state file not found after depth=$current_depth run: $scenario_save_path" >&2
-            exit 1
-        fi
-        distance_error=$(compute_distance_error "$reference_depth_state_file" "$scenario_save_path")
-        echo "$current_depth $runtime $distance_error $energy_drift $relative_error" >> "$data_depth_file"
+        mean_rel_err=$(compute_accuracy_error "fmm" "$fmm_order" "$fmm_leaf" "$current_depth" "$fmm_adaptive_default" "$fmm_adaptive_theta")
+        echo "$current_depth $runtime $mean_rel_err $energy_drift $relative_error" >> "$data_depth_file"
     done
 
     fmm_depth="$original_fmm_depth"
@@ -1129,7 +1400,7 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_grid" != "0" ]; then
         for attempt_leaf in "${sorted_leaf_values[@]}"; do
             echo "Attempting grid reference run with order=$attempt_order leaf=$attempt_leaf"
             fmm_leaf="$attempt_leaf"
-            metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$attempt_order" "$fmm_adaptive_default" 0)
+            metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$attempt_order" "$fmm_adaptive_default" 1)
             runtime_ref=$(select_runtime "$metrics_ref")
             energy_drift_ref=$(echo "$metrics_ref" | awk '{print $5}')
             if [ "$runtime_ref" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
@@ -1147,12 +1418,8 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_grid" != "0" ]; then
         exit 1
     fi
 
-    if [ ! -f "$scenario_save_path" ]; then
-        echo "Error: Expected final state file not found after grid reference run: $scenario_save_path" >&2
-        exit 1
-    fi
-    cp "$scenario_save_path" "$reference_grid_state_file"
-    echo "$grid_reference_order $grid_reference_leaf $runtime_ref 0.0 $energy_drift_ref 1.0" >> "$data_grid_file"
+    mean_rel_err_ref=$(compute_accuracy_error "fmm" "$grid_reference_order" "$grid_reference_leaf" "$fmm_depth" "$fmm_adaptive_default" "$fmm_adaptive_theta")
+    echo "$grid_reference_order $grid_reference_leaf $runtime_ref $mean_rel_err_ref $energy_drift_ref 1.0" >> "$data_grid_file"
 
     for current_order in "${sorted_order_values[@]}"; do
         for current_leaf in "${sorted_leaf_values[@]}"; do
@@ -1162,7 +1429,7 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_grid" != "0" ]; then
             echo "Running grid sweep with order=$current_order leaf=$current_leaf"
             fmm_leaf="$current_leaf"
 
-            metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$current_order" "$fmm_adaptive_default" 0)
+            metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$current_order" "$fmm_adaptive_default" 1)
             runtime=$(select_runtime "$metrics")
             energy_drift=$(echo "$metrics" | awk '{print $5}')
 
@@ -1184,12 +1451,8 @@ PY
                 fi
             fi
 
-            if [ ! -f "$scenario_save_path" ]; then
-                echo "Error: Expected final state file not found after order=$current_order leaf=$current_leaf run: $scenario_save_path" >&2
-                exit 1
-            fi
-            distance_error=$(compute_distance_error "$reference_grid_state_file" "$scenario_save_path")
-            echo "$current_order $current_leaf $runtime $distance_error $energy_drift $relative_error" >> "$data_grid_file"
+            mean_rel_err=$(compute_accuracy_error "fmm" "$current_order" "$current_leaf" "$fmm_depth" "$fmm_adaptive_default" "$fmm_adaptive_theta")
+            echo "$current_order $current_leaf $runtime $mean_rel_err $energy_drift $relative_error" >> "$data_grid_file"
         done
     done
 
@@ -1263,10 +1526,10 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_adaptive" != "0" ]; then
     for attempt_adaptive in "${sorted_adaptive_values[@]}"; do
         if [ "$attempt_adaptive" = "0" ]; then
             echo "Attempting adaptive reference run with uniform baseline"
-            metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" 0 0)
+            metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" 0 1)
         else
             echo "Attempting adaptive reference run with adaptive_theta=$attempt_adaptive"
-            metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" 1 0 "$attempt_adaptive")
+            metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" 1 1 "$attempt_adaptive")
         fi
         runtime_ref=$(select_runtime "$metrics_ref")
         energy_drift_ref=$(echo "$metrics_ref" | awk '{print $5}')
@@ -1283,12 +1546,12 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_adaptive" != "0" ]; then
         exit 1
     fi
 
-    if [ ! -f "$scenario_save_path" ]; then
-        echo "Error: Expected final state file not found after adaptive reference run: $scenario_save_path" >&2
-        exit 1
+    if [ "$adaptive_reference_param" = "0" ]; then
+        mean_rel_err_ref=$(compute_accuracy_error "fmm" "$fmm_order" "$fmm_leaf" "$fmm_depth" 0 "$fmm_adaptive_theta")
+    else
+        mean_rel_err_ref=$(compute_accuracy_error "fmm" "$fmm_order" "$fmm_leaf_adaptive" "$fmm_depth_adaptive" 1 "$adaptive_reference_param")
     fi
-    cp "$scenario_save_path" "$reference_adaptive_state_file"
-    echo "$adaptive_reference_param $runtime_ref 0.0 $energy_drift_ref 1.0" >> "$data_adaptive_file"
+    echo "$adaptive_reference_param $runtime_ref $mean_rel_err_ref $energy_drift_ref 1.0" >> "$data_adaptive_file"
 
     for current_adaptive in "${sorted_adaptive_values[@]}"; do
         if [ "$current_adaptive" = "$adaptive_reference_param" ]; then
@@ -1296,10 +1559,10 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_adaptive" != "0" ]; then
         fi
         if [ "$current_adaptive" = "0" ]; then
             echo "Running adaptive sweep with uniform baseline"
-            metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" 0 0)
+            metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" 0 1)
         else
             echo "Running adaptive sweep with adaptive_theta=$current_adaptive"
-            metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" 1 0 "$current_adaptive")
+            metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" 1 1 "$current_adaptive")
         fi
         runtime=$(select_runtime "$metrics")
         energy_drift=$(echo "$metrics" | awk '{print $5}')
@@ -1322,12 +1585,12 @@ PY
             fi
         fi
 
-        if [ ! -f "$scenario_save_path" ]; then
-            echo "Error: Expected final state file not found after adaptive_theta=$current_adaptive run: $scenario_save_path" >&2
-            exit 1
+        if [ "$current_adaptive" = "0" ]; then
+            mean_rel_err=$(compute_accuracy_error "fmm" "$fmm_order" "$fmm_leaf" "$fmm_depth" 0 "$fmm_adaptive_theta")
+        else
+            mean_rel_err=$(compute_accuracy_error "fmm" "$fmm_order" "$fmm_leaf_adaptive" "$fmm_depth_adaptive" 1 "$current_adaptive")
         fi
-        distance_error=$(compute_distance_error "$reference_adaptive_state_file" "$scenario_save_path")
-        echo "$current_adaptive $runtime $distance_error $energy_drift $relative_error" >> "$data_adaptive_file"
+        echo "$current_adaptive $runtime $mean_rel_err $energy_drift $relative_error" >> "$data_adaptive_file"
     done
 
     echo "Phase 8 completed."
@@ -1440,6 +1703,164 @@ else
     echo "Warning: Insufficient data for nodes plot"
 fi
 
+# Separate accuracy plots for uniform/adaptive FMM sweeps
+if [ "$method" = "fmm" ] && [ "$compare_fmm_modes" != "0" ]; then
+    if [ -f "$data_accuracy_uniform_file" ] && [ $(wc -l < "$data_accuracy_uniform_file") -gt 1 ]; then
+        gnuplot <<EOF
+set terminal pngcairo size 1200,800 enhanced font "Arial,12"
+set output "$plot_accuracy_uniform_file"
+set title "Uniform FMM: Runtime & Mean Rel Error vs Order"
+set xlabel "order"
+set ylabel "Runtime (s)"
+set y2label "Mean Rel Err / Energy / Relative Error"
+set grid
+set key outside
+set ytics nomirror
+set y2tics
+plot "$data_accuracy_uniform_file" using 1:2 with linespoints title "Runtime" lc rgb "blue" pt 7 ps 1.5, \
+     "$data_accuracy_uniform_file" using 1:3 axes x1y2 with linespoints title "Mean Rel Err" lc rgb "purple" pt 7 ps 1.5, \
+     "$data_accuracy_uniform_file" using 1:4 axes x1y2 with linespoints title "Energy Drift" lc rgb "red" pt 7 ps 1.5, \
+     "$data_accuracy_uniform_file" using 1:5 axes x1y2 with linespoints title "Relative Energy Error" lc rgb "green" pt 7 ps 1.5
+EOF
+    fi
+
+    if [ -f "$data_accuracy_adaptive_file" ] && [ $(wc -l < "$data_accuracy_adaptive_file") -gt 1 ]; then
+        gnuplot <<EOF
+set terminal pngcairo size 1200,800 enhanced font "Arial,12"
+set output "$plot_accuracy_adaptive_file"
+set title "Adaptive FMM: Runtime & Mean Rel Error vs Order (theta=$fmm_adaptive_theta)"
+set xlabel "order"
+set ylabel "Runtime (s)"
+set y2label "Mean Rel Err / Energy / Relative Error"
+set grid
+set key outside
+set ytics nomirror
+set y2tics
+plot "$data_accuracy_adaptive_file" using 1:2 with linespoints title "Runtime" lc rgb "blue" pt 7 ps 1.5, \
+     "$data_accuracy_adaptive_file" using 1:3 axes x1y2 with linespoints title "Mean Rel Err" lc rgb "purple" pt 7 ps 1.5, \
+     "$data_accuracy_adaptive_file" using 1:4 axes x1y2 with linespoints title "Energy Drift" lc rgb "red" pt 7 ps 1.5, \
+     "$data_accuracy_adaptive_file" using 1:5 axes x1y2 with linespoints title "Relative Energy Error" lc rgb "green" pt 7 ps 1.5
+EOF
+    fi
+fi
+
+# Uniform vs Adaptive FMM comparison plots
+if [ "$method" = "fmm" ] && [ "$compare_fmm_modes" != "0" ]; then
+    if [ -f "$data_bodies_uniform_file" ] && [ -f "$data_bodies_adaptive_file" ]; then
+    gnuplot <<EOF
+set terminal pngcairo size 1200,800 enhanced font "Arial,12"
+set output "$plot_bodies_uniform_file"
+set title "Uniform FMM: Runtime vs Bodies\n(MPI Nodes: $fixed_nodes, OpenMP Threads: $fixed_threads, p=$fixed_param)"
+set xlabel "Number of Bodies"
+set ylabel "Simulation Time (s)"
+set grid
+set key top left
+set logscale x
+set logscale y
+plot "$data_bodies_uniform_file" using 1:4 with linespoints title "Uniform FMM" lc rgb "blue" pt 7 ps 1.5
+EOF
+
+    gnuplot <<EOF
+set terminal pngcairo size 1200,800 enhanced font "Arial,12"
+set output "$plot_bodies_adaptive_file"
+set title "Adaptive FMM: Runtime vs Bodies\n(MPI Nodes: $fixed_nodes, OpenMP Threads: $fixed_threads, p=$fixed_param, theta=$fmm_adaptive_theta)"
+set xlabel "Number of Bodies"
+set ylabel "Simulation Time (s)"
+set grid
+set key top left
+set logscale x
+set logscale y
+plot "$data_bodies_adaptive_file" using 1:4 with linespoints title "Adaptive FMM" lc rgb "red" pt 7 ps 1.5
+EOF
+
+        gnuplot <<EOF
+set terminal pngcairo size 1200,800 enhanced font "Arial,12"
+set output "$plot_bodies_compare_file"
+set title "FMM Uniform vs Adaptive: Runtime vs Bodies\n(MPI Nodes: $fixed_nodes, OpenMP Threads: $fixed_threads, p=$fixed_param)"
+set xlabel "Number of Bodies"
+set ylabel "Simulation Time (s)"
+set grid
+set key top left
+set logscale x
+set logscale y
+plot "$data_bodies_uniform_file" using 1:4 with linespoints title "Uniform FMM" lc rgb "blue" pt 7 ps 1.5, \
+     "$data_bodies_adaptive_file" using 1:4 with linespoints title "Adaptive FMM" lc rgb "red" pt 7 ps 1.5
+EOF
+    fi
+
+    if [ -f "$data_threads_uniform_file" ] && [ -f "$data_threads_adaptive_file" ]; then
+        gnuplot <<EOF
+    set terminal pngcairo size 1200,800 enhanced font "Arial,12"
+    set output "$plot_threads_uniform_file"
+    set title "Uniform FMM: Runtime vs Threads\n(MPI Nodes: $fixed_nodes, Bodies: $fixed_bodies, p=$fixed_param)"
+    set xlabel "OpenMP Threads"
+    set ylabel "Simulation Time (s)"
+    set grid
+    set key top right
+    plot "$data_threads_uniform_file" using 2:3 with linespoints title "Uniform FMM" lc rgb "blue" pt 7 ps 1.5
+    EOF
+
+        gnuplot <<EOF
+    set terminal pngcairo size 1200,800 enhanced font "Arial,12"
+    set output "$plot_threads_adaptive_file"
+    set title "Adaptive FMM: Runtime vs Threads\n(MPI Nodes: $fixed_nodes, Bodies: $fixed_bodies, p=$fixed_param, theta=$fmm_adaptive_theta)"
+    set xlabel "OpenMP Threads"
+    set ylabel "Simulation Time (s)"
+    set grid
+    set key top right
+    plot "$data_threads_adaptive_file" using 2:3 with linespoints title "Adaptive FMM" lc rgb "red" pt 7 ps 1.5
+    EOF
+
+        gnuplot <<EOF
+set terminal pngcairo size 1200,800 enhanced font "Arial,12"
+set output "$plot_threads_compare_file"
+set title "FMM Uniform vs Adaptive: Runtime vs Threads\n(MPI Nodes: $fixed_nodes, Bodies: $fixed_bodies, p=$fixed_param)"
+set xlabel "OpenMP Threads"
+set ylabel "Simulation Time (s)"
+set grid
+set key top right
+plot "$data_threads_uniform_file" using 2:3 with linespoints title "Uniform FMM" lc rgb "blue" pt 7 ps 1.5, \
+     "$data_threads_adaptive_file" using 2:3 with linespoints title "Adaptive FMM" lc rgb "red" pt 7 ps 1.5
+EOF
+    fi
+
+    if [ -f "$data_nodes_uniform_file" ] && [ -f "$data_nodes_adaptive_file" ]; then
+        gnuplot <<EOF
+    set terminal pngcairo size 1200,800 enhanced font "Arial,12"
+    set output "$plot_nodes_uniform_file"
+    set title "Uniform FMM: Runtime vs Nodes\n(Threads: $fixed_threads, Bodies: $fixed_bodies, p=$fixed_param)"
+    set xlabel "MPI Nodes"
+    set ylabel "Simulation Time (s)"
+    set grid
+    set key top right
+    plot "$data_nodes_uniform_file" using 2:3 with linespoints title "Uniform FMM" lc rgb "blue" pt 7 ps 1.5
+    EOF
+
+        gnuplot <<EOF
+    set terminal pngcairo size 1200,800 enhanced font "Arial,12"
+    set output "$plot_nodes_adaptive_file"
+    set title "Adaptive FMM: Runtime vs Nodes\n(Threads: $fixed_threads, Bodies: $fixed_bodies, p=$fixed_param, theta=$fmm_adaptive_theta)"
+    set xlabel "MPI Nodes"
+    set ylabel "Simulation Time (s)"
+    set grid
+    set key top right
+    plot "$data_nodes_adaptive_file" using 2:3 with linespoints title "Adaptive FMM" lc rgb "red" pt 7 ps 1.5
+    EOF
+
+        gnuplot <<EOF
+set terminal pngcairo size 1200,800 enhanced font "Arial,12"
+set output "$plot_nodes_compare_file"
+set title "FMM Uniform vs Adaptive: Runtime vs Nodes\n(Threads: $fixed_threads, Bodies: $fixed_bodies, p=$fixed_param)"
+set xlabel "MPI Nodes"
+set ylabel "Simulation Time (s)"
+set grid
+set key top right
+plot "$data_nodes_uniform_file" using 2:3 with linespoints title "Uniform FMM" lc rgb "blue" pt 7 ps 1.5, \
+     "$data_nodes_adaptive_file" using 2:3 with linespoints title "Adaptive FMM" lc rgb "red" pt 7 ps 1.5
+EOF
+    fi
+fi
+
 # 3b. Weak Scaling
 if [ "$weak_scale_enabled" != "0" ] && [ -f "$data_weak_file" ] && [ $(wc -l < "$data_weak_file") -gt 1 ]; then
     if [ ! -f "$plot_weak_file" ]; then
@@ -1470,14 +1891,14 @@ set output "$plot_theta_file"
 set title "Runtime and Energy Drift vs. ${accuracy_label}\n(Bodies: $fixed_bodies, Nodes: $fixed_nodes, Threads: $fixed_threads)"
 set xlabel "${accuracy_label}"
 set ylabel "Simulation Time (s)"
-set y2label "Distance / Energy / Relative Error"
+set y2label "Mean Rel Err / Energy / Relative Error"
 set grid
 set key outside
 set ytics nomirror
 set y2tics
 
 plot "$data_accuracy_file" using 1:2 with linespoints title "Runtime" lc rgb "blue" pt 7 ps 1.5, \
-     "$data_accuracy_file" using 1:3 axes x1y2 with linespoints title "Distance Error" lc rgb "purple" pt 7 ps 1.5, \
+    "$data_accuracy_file" using 1:3 axes x1y2 with linespoints title "Mean Rel Err" lc rgb "purple" pt 7 ps 1.5, \
      "$data_accuracy_file" using 1:4 axes x1y2 with linespoints title "Energy Drift" lc rgb "red" pt 7 ps 1.5, \
      "$data_accuracy_file" using 1:5 axes x1y2 with linespoints title "Relative Energy Error" lc rgb "green" pt 7 ps 1.5
 EOF
@@ -1496,14 +1917,14 @@ set output "$plot_leaf_file"
 set title "Runtime and Error vs. FMM Leaf Size\n(Bodies: $fixed_bodies, Nodes: $fixed_nodes, Threads: $fixed_threads, p: $fmm_order)"
 set xlabel "leaf"
 set ylabel "Simulation Time (s)"
-set y2label "Distance / Energy / Relative Error"
+set y2label "Mean Rel Err / Energy / Relative Error"
 set grid
 set key outside
 set ytics nomirror
 set y2tics
 
 plot "$data_leaf_file" using 1:2 with linespoints title "Runtime" lc rgb "blue" pt 7 ps 1.5, \
-     "$data_leaf_file" using 1:3 axes x1y2 with linespoints title "Distance Error" lc rgb "purple" pt 7 ps 1.5, \
+    "$data_leaf_file" using 1:3 axes x1y2 with linespoints title "Mean Rel Err" lc rgb "purple" pt 7 ps 1.5, \
      "$data_leaf_file" using 1:4 axes x1y2 with linespoints title "Energy Drift" lc rgb "red" pt 7 ps 1.5, \
      "$data_leaf_file" using 1:5 axes x1y2 with linespoints title "Relative Energy Error" lc rgb "green" pt 7 ps 1.5
 EOF
@@ -1520,14 +1941,14 @@ set output "$plot_depth_file"
 set title "Runtime and Error vs. FMM Fixed Depth\n(Bodies: $fixed_bodies, Nodes: $fixed_nodes, Threads: $fixed_threads, p: $fmm_order, leaf: $fmm_leaf)"
 set xlabel "depth"
 set ylabel "Simulation Time (s)"
-set y2label "Distance / Energy / Relative Error"
+set y2label "Mean Rel Err / Energy / Relative Error"
 set grid
 set key outside
 set ytics nomirror
 set y2tics
 
 plot "$data_depth_file" using 1:2 with linespoints title "Runtime" lc rgb "blue" pt 7 ps 1.5, \
-     "$data_depth_file" using 1:3 axes x1y2 with linespoints title "Distance Error" lc rgb "purple" pt 7 ps 1.5, \
+    "$data_depth_file" using 1:3 axes x1y2 with linespoints title "Mean Rel Err" lc rgb "purple" pt 7 ps 1.5, \
      "$data_depth_file" using 1:4 axes x1y2 with linespoints title "Energy Drift" lc rgb "red" pt 7 ps 1.5, \
      "$data_depth_file" using 1:5 axes x1y2 with linespoints title "Relative Energy Error" lc rgb "green" pt 7 ps 1.5
 EOF
@@ -1544,13 +1965,13 @@ set output "$plot_adaptive_file"
 set title "Runtime and Error vs. Adaptive Theta\n(Bodies: $fixed_bodies, Nodes: $fixed_nodes, Threads: $fixed_threads, p: $fmm_order, leaf: $fmm_leaf_adaptive)"
 set xlabel "adaptive_theta (0 = uniform baseline)"
 set ylabel "Simulation Time (s)"
-set y2label "Distance / Energy / Relative Error"
+set y2label "Mean Rel Err / Energy / Relative Error"
 set grid
 set key outside
 set ytics nomirror
 set y2tics
 plot "$data_adaptive_file" using 1:2 with linespoints title "Runtime" lc rgb "blue" pt 7 ps 1.5, \
-     "$data_adaptive_file" using 1:3 axes x1y2 with linespoints title "Distance Error" lc rgb "purple" pt 7 ps 1.5, \
+    "$data_adaptive_file" using 1:3 axes x1y2 with linespoints title "Mean Rel Err" lc rgb "purple" pt 7 ps 1.5, \
      "$data_adaptive_file" using 1:4 axes x1y2 with linespoints title "Energy Drift" lc rgb "red" pt 7 ps 1.5, \
      "$data_adaptive_file" using 1:5 axes x1y2 with linespoints title "Relative Energy Error" lc rgb "green" pt 7 ps 1.5
 EOF
