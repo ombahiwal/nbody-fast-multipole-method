@@ -115,8 +115,9 @@ echo "  t_end:          12y"
 echo "  vs:             2d"
 echo "  vs_dir:         sim_s1"
 echo "  method:         fmm"
-echo "  fmm_p:          3"
-echo "  fmm_leaf:       100"
+echo "  fmm_p:          ${FMM_ORDER:-3}"
+echo "  fmm_leaf:       ${FMM_LEAF:-100}"
+echo "  fmm_adapt_theta:${FMM_ADAPTIVE_THETA:-0.8}"
 echo ""
 
 # Enforce FMM-only runs
@@ -133,93 +134,123 @@ cd build
 echo "=============================================================================="
 echo "Starting Simulation"
 echo "=============================================================================="
-echo "Command:"
-cat <<EOF
+
+ADAPTIVE_RUNS=(0 1)
+declare -a RUN_LABELS
+declare -a RUN_ELAPSED
+declare -a RUN_PVD
+declare -a RUN_CSV
+declare -a RUN_BODIES
+declare -a RUN_VTP
+declare -a RUN_STATUS
+for RUN_ADAPTIVE in "${ADAPTIVE_RUNS[@]}"; do
+    ADAPTIVE_FLAG=""
+    RUN_LABEL="adaptive_$RUN_ADAPTIVE"
+    if [ "$RUN_ADAPTIVE" = "1" ]; then
+        ADAPTIVE_FLAG="--fmm-adaptive"
+    fi
+
+    echo "Adaptive run: $RUN_ADAPTIVE"
+    echo "Command:"
+    cat <<EOF
     srun --export=ALL --exclusive --nodes 4 --ntasks 4 --ntasks-per-node 1 --cpus-per-task $CPUS_PER_TASK ./simulate \
         --file ../$INPUT_FILE \
         --dt 1h \
         --t_end 12y \
         --vs 2d \
         --vs_dir sim_s1 \
-        --method fmm --fmm-p 3 --fmm-leaf 100
+        --method fmm --fmm-p ${FMM_ORDER:-3} --fmm-leaf ${FMM_LEAF:-100} \
+        $ADAPTIVE_FLAG --fmm-adaptive-theta ${FMM_ADAPTIVE_THETA:-0.8}
 EOF
-echo ""
+    echo ""
 
-# Run simulation with timing
-# Always launch 1 MPI rank per node (4 total) + $CPUS_PER_TASK OpenMP threads per rank.
-START_TIME=$(date +%s)
-srun --export=ALL --exclusive \
-    --nodes 4 \
-    --ntasks 4 \
-    --ntasks-per-node 1 \
-    --cpus-per-task "$CPUS_PER_TASK" \
-    ./simulate \
-    --file "../$INPUT_FILE" \
-    --dt 1h \
-    --t_end 12y \
-    --vs 2d \
-    --vs_dir sim_s1 \
-    --method fmm --fmm-p 3 --fmm-leaf 100
-EXIT_CODE=$?
-END_TIME=$(date +%s)
-ELAPSED=$((END_TIME - START_TIME))
+    # Run simulation with timing
+    # Always launch 1 MPI rank per node (4 total) + $CPUS_PER_TASK OpenMP threads per rank.
+    START_TIME=$(date +%s)
+    srun --export=ALL --exclusive \
+        --nodes 4 \
+        --ntasks 4 \
+        --ntasks-per-node 1 \
+        --cpus-per-task "$CPUS_PER_TASK" \
+        ./simulate \
+        --file "../$INPUT_FILE" \
+        --dt 1h \
+        --t_end 12y \
+        --vs 2d \
+        --vs_dir sim_s1 \
+        --method fmm --fmm-p ${FMM_ORDER:-3} --fmm-leaf ${FMM_LEAF:-100} \
+        $ADAPTIVE_FLAG --fmm-adaptive-theta ${FMM_ADAPTIVE_THETA:-0.8}
+    EXIT_CODE=$?
+    END_TIME=$(date +%s)
+    ELAPSED=$((END_TIME - START_TIME))
 
-echo ""
-echo "=============================================================================="
-if [ $EXIT_CODE -eq 0 ]; then
-    echo -e "${GREEN}Simulation Completed Successfully${NC}"
-else
-    echo -e "${RED}Simulation Failed with exit code $EXIT_CODE${NC}"
-    exit $EXIT_CODE
-fi
-echo "=============================================================================="
-echo ""
-
-# Verify output files
-echo "Verifying Output Files:"
-echo ""
-
-# Check final state CSV
-FINAL_CSV="../data/scenario1_save.csv"
-if [ -f "$FINAL_CSV" ]; then
-    echo -e "${GREEN}✅ Final state CSV: $FINAL_CSV${NC}"
-    # Count lines (bodies + header)
-    BODY_COUNT=$(tail -n +2 "$FINAL_CSV" 2>/dev/null | wc -l | tr -d ' ')
-    echo "   Bodies: $BODY_COUNT"
-else
-    echo -e "${YELLOW}⚠️  Warning: Final state CSV not found: $FINAL_CSV${NC}"
-    # Try to get body count from input file as fallback
-    BODY_COUNT=$(tail -n +2 "../$INPUT_FILE" 2>/dev/null | wc -l | tr -d ' ')
-fi
-
-# Check PVD file (construct filename matching main.cpp pattern)
-# Pattern: sim_{input_stem}_dt{dt}_tend{t_end}_vs{vs}_bodies{num_bodies}.pvd
-INPUT_STEM=$(basename "$INPUT_FILE" .csv)
-PVD_FILE="sim_${INPUT_STEM}_dt1h_tend12y_vs2d_bodies${BODY_COUNT}.pvd"
-if [ -f "$PVD_FILE" ]; then
-    echo -e "${GREEN}✅ PVD file: $PVD_FILE${NC}"
-    # Count VTP files
-    VTP_COUNT=$(find sim_s1 -name "*.vtp" 2>/dev/null | wc -l | tr -d ' ')
-    echo "   VTP files: $VTP_COUNT"
-    # Expected VTP files (12 years / 2 days = ~2190 files + 1 initial)
-    EXPECTED_VTP=$((105120 / 48 + 1))  # 12 years / 2 days in hours
-    if [ "$VTP_COUNT" -lt $((EXPECTED_VTP - 50)) ]; then
-        echo -e "${YELLOW}   Warning: Expected ~$EXPECTED_VTP VTP files, found $VTP_COUNT${NC}"
+    echo ""
+    echo "=============================================================================="
+    if [ $EXIT_CODE -eq 0 ]; then
+        echo -e "${GREEN}Simulation Completed Successfully${NC}"
+        RUN_STATUS+=("ok")
+    else
+        echo -e "${RED}Simulation Failed with exit code $EXIT_CODE${NC}"
+        RUN_STATUS+=("fail")
+        exit $EXIT_CODE
     fi
-else
-    echo -e "${YELLOW}⚠️  Warning: PVD file not found: $PVD_FILE${NC}"
-    echo "   Looking in: $(pwd)"
-    echo "   Available PVD files:"
-    ls -1 sim_*.pvd 2>/dev/null | head -5 || echo "   (none found)"
-fi
+    echo "=============================================================================="
+    echo ""
 
-echo ""
+    # Verify output files for this run
+    echo "Verifying Output Files (adaptive=$RUN_ADAPTIVE):"
+    echo ""
+
+    FINAL_CSV="../data/scenario1_save.csv"
+    BODY_COUNT=""
+    if [ -f "$FINAL_CSV" ]; then
+        echo -e "${GREEN}✅ Final state CSV: $FINAL_CSV${NC}"
+        BODY_COUNT=$(tail -n +2 "$FINAL_CSV" 2>/dev/null | wc -l | tr -d ' ')
+        echo "   Bodies: $BODY_COUNT"
+    else
+        echo -e "${YELLOW}⚠️  Warning: Final state CSV not found: $FINAL_CSV${NC}"
+        BODY_COUNT=$(tail -n +2 "../$INPUT_FILE" 2>/dev/null | wc -l | tr -d ' ')
+    fi
+
+    INPUT_STEM=$(basename "$INPUT_FILE" .csv)
+    PVD_FILE="sim_${INPUT_STEM}_dt1h_tend12y_vs2d_bodies${BODY_COUNT}.pvd"
+    VTP_COUNT="0"
+    if [ -f "$PVD_FILE" ]; then
+        echo -e "${GREEN}✅ PVD file: $PVD_FILE${NC}"
+        VTP_COUNT=$(find sim_s1 -name "*.vtp" 2>/dev/null | wc -l | tr -d ' ')
+        echo "   VTP files: $VTP_COUNT"
+        EXPECTED_VTP=$((105120 / 48 + 1))
+        if [ "$VTP_COUNT" -lt $((EXPECTED_VTP - 50)) ]; then
+            echo -e "${YELLOW}   Warning: Expected ~$EXPECTED_VTP VTP files, found $VTP_COUNT${NC}"
+        fi
+    else
+        echo -e "${YELLOW}⚠️  Warning: PVD file not found: $PVD_FILE${NC}"
+        echo "   Looking in: $(pwd)"
+        echo "   Available PVD files:"
+        ls -1 sim_*.pvd 2>/dev/null | head -5 || echo "   (none found)"
+    fi
+
+    RUN_LABELS+=("$RUN_LABEL")
+    RUN_ELAPSED+=("$ELAPSED")
+    RUN_PVD+=("$PVD_FILE")
+    RUN_CSV+=("$FINAL_CSV")
+    RUN_BODIES+=("$BODY_COUNT")
+    RUN_VTP+=("$VTP_COUNT")
+    echo ""
+done
+
 echo "=============================================================================="
 echo "Summary"
 echo "=============================================================================="
-echo "  Runtime:        ${ELAPSED}s ($(($ELAPSED / 60)) minutes)"
-echo "  Output CSV:     $FINAL_CSV"
-echo "  Visualization:  $PVD_FILE"
+for i in "${!RUN_LABELS[@]}"; do
+    echo "  Run:            ${RUN_LABELS[$i]} (${RUN_STATUS[$i]})"
+    echo "  Runtime:        ${RUN_ELAPSED[$i]}s ($((${RUN_ELAPSED[$i]} / 60)) minutes)"
+    echo "  Output CSV:     ${RUN_CSV[$i]}"
+    echo "  Visualization:  ${RUN_PVD[$i]}"
+    echo "  Bodies:         ${RUN_BODIES[$i]}"
+    echo "  VTP files:      ${RUN_VTP[$i]}"
+    echo ""
+done
 echo ""
 echo "=============================================================================="
 echo -e "${GREEN}Scenario 1 Complete!${NC}"

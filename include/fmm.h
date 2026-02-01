@@ -5,18 +5,37 @@
 #include <cstddef>
 #include "body.h"
 
+// Configuration for FMM tree construction and evaluation.
+// Units must match the input positions (softening in same units).
+// Note: some fields apply only to uniform (non-adaptive) or adaptive modes.
 struct FmmParameters {
     int order = 3;              // Expansion order (p)
     int max_leaf_bodies = 100;  // Maximum bodies per leaf
     int max_depth = -1;         // Fixed depth override (>=0). -1 = auto uniform depth.
-    bool adaptive = false;      // Enable adaptive octree refinement (currently disabled).
-    double adaptive_theta = 2.0; // Adaptive MAC threshold (unused; adaptive disabled).
-    int adaptive_max_depth = -1; // Adaptive-only max depth override (unused; adaptive disabled).
+    bool adaptive = false;       // Enable adaptive octree refinement.
+    double adaptive_theta = 0.5; // Adaptive MAC threshold (<=0 disables MAC and forces direct descent).
+    int adaptive_task_depth = -1; // Adaptive interaction-list task depth (-1 = auto).
+    bool adaptive_shared_cache = true; // Adaptive M2L shared cache for same-level offsets.
+    int adaptive_max_depth = -1; // Adaptive-only max depth override.
+    double theta = 0.0;         // Well-separation parameter (s / d < theta). 0 = unused.
     double softening = 1e-11;   // Softening parameter (AU)
+    int near_field_radius = 1; // Uniform FMM: near-field radius in leaf-cell units (>=1).
     bool use_fixed_root = false;  // Use provided root bounds for distributed runs
     Position root_min{};          // Global min corner when use_fixed_root = true
     double root_size = 0.0;       // Global root size when use_fixed_root = true
     int dense_level = -1;         // Densify nodes up to this level (-1 = none)
+};
+
+struct FmmAdaptiveListStats {
+    int leaf_count = 0;
+    int node_count = 0;
+    int leaf_level = 0;
+    int max_depth_limit = 0;
+    int max_leaf_occupancy = 0;
+    long long u_count = 0;
+    long long v_count = 0;
+    long long w_count = 0;
+    long long x_count = 0;
 };
 
 struct FmmBroadcastData {
@@ -119,6 +138,22 @@ void evaluateFmmTreePotentials(const FmmTree* tree,
                                const std::vector<Position>& targets,
                                std::vector<double>& pot);
 
+// Evaluate FMM components separately: local-expansion (far-field) and near-field P2P.
+void evaluateFmmTreeComponents(const FmmTree* tree,
+                               const std::vector<Position>& targets,
+                               std::vector<Acceleration>& acc_local,
+                               std::vector<Acceleration>& acc_near,
+                               double G);
+
+int fmmLeafLevel(const FmmTree* tree);
+Position fmmMinCorner(const FmmTree* tree);
+double fmmRootSize(const FmmTree* tree);
+int fmmLocateLeaf(const FmmTree* tree, const Position& pos);
+bool getFmmAdaptiveListStats(const FmmTree* tree, FmmAdaptiveListStats* out);
+
+// Debug helper: return kernel series coefficients for 1/r (with softening) at offset.
+std::vector<double> computeKernelSeriesPublic(double dx, double dy, double dz, double softening, int order);
+
 void exportFmmMultipolesInBox(const FmmTree* tree,
                               int level,
                               int ix_min, int ix_max,
@@ -139,6 +174,18 @@ void exportFmmDenseMultipoles(const FmmTree* tree,
 void importFmmDenseMultipoles(FmmTree* tree,
                               int max_level,
                               const std::vector<double>& coeffs);
+
+// Adaptive LET helpers (region is a target sphere for MAC acceptance).
+void exportFmmAdaptiveMultipolesForRegion(const FmmTree* tree,
+                                          const Position& region_center,
+                                          double region_radius,
+                                          double theta,
+                                          std::vector<int>& keys,
+                                          std::vector<double>& coeffs);
+
+void importFmmAdaptiveMultipolesByKey(FmmTree* tree,
+                                      const std::vector<int>& keys,
+                                      const std::vector<double>& coeffs);
 
 void computeGlobalEnergiesDistributedFMM(const std::vector<double>& local_masses,
                                          const std::vector<Position>& local_positions,

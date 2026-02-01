@@ -36,6 +36,13 @@ set -x
 #   vs: 1d
 #   theta: 1.05 (Barnes-Hut only)
 #   method: all | bh | fmm (default: all)
+#   Optional env:
+#     FMM_LEAF_AUTO=1      # auto-select leaf size per N (uniform FMM only)
+#     FMM_LEAF_TARGET=100  # base leaf at N=300k (used by auto)
+#     FMM_THETA=0.5        # uniform FMM MAC parameter
+#     FMM_ADAPTIVE_THETA=0.5 # adaptive FMM MAC parameter
+#     MIN_FMM_DEPTH=5      # guard against too-shallow fixed depth
+#     WARN_SHALLOW_DEPTH=1 # set 0 to disable depth guard
 # =============================================================================
 
 # Script directory (project root)
@@ -77,24 +84,77 @@ fmm_order=${7:-${FMM_ORDER:-"3"}}
 fmm_leaf=${8:-${FMM_LEAF:-"100"}}
 fmm_depth=${9:-${FMM_DEPTH:-"-1"}}
 fmm_adaptive_default=${FMM_ADAPTIVE:-0}
-fmm_leaf_adaptive=${FMM_LEAF_ADAPTIVE:-"20000"}
+fmm_theta=${FMM_THETA:-"0.5"}
+fmm_adaptive_theta=${FMM_ADAPTIVE_THETA:-"0.8"}
+fmm_leaf_adaptive=${FMM_LEAF_ADAPTIVE:-"200"}
 fmm_depth_adaptive=${FMM_DEPTH_ADAPTIVE:-"$fmm_depth"}
+fmm_leaf_auto=${FMM_LEAF_AUTO:-0}
+min_fmm_depth=${MIN_FMM_DEPTH:-"5"}
+warn_shallow_depth=${WARN_SHALLOW_DEPTH:-1}
 
 # Optional FMM-only sweeps (enabled by default)
 sweep_fmm_leaf=${SWEEP_FMM_LEAF:-1}
 sweep_fmm_depth=${SWEEP_FMM_DEPTH:-1}
 sweep_fmm_grid=${SWEEP_FMM_GRID:-1}
-sweep_fmm_adaptive=${SWEEP_FMM_ADAPTIVE:-0}
-fmm_leaf_values=(${FMM_LEAF_VALUES:-"25 50 100 200"})
+sweep_fmm_adaptive=${SWEEP_FMM_ADAPTIVE:-1}
+fmm_leaf_values=(${FMM_LEAF_VALUES:-"100 200 400"})
 fmm_depth_values=(${FMM_DEPTH_VALUES:-"-1 3 4 5"})
-fmm_order_values=(${FMM_ORDER_VALUES:-"2 3 4 5 6 7"})
-fmm_adaptive_values=(${FMM_ADAPTIVE_VALUES:-"0"})
+fmm_order_values=(${FMM_ORDER_VALUES:-"3 4 5"})
+# Adaptive sweep values: use 0 for uniform baseline, >0 as adaptive-theta values.
+fmm_adaptive_values=(${FMM_ADAPTIVE_VALUES:-"0 0.6 0.8 1.0"})
 # Weak scaling enabled by default; set WEAK_SCALE=0 to disable.
 weak_scale_enabled=${WEAK_SCALE:-1}
 # Bodies per thread for weak scaling (per MPI rank thread count).
 weak_bodies_per_thread=${WEAK_BODIES_PER_THREAD:-"2500"}
 
 method=$(echo "$method" | tr '[:upper:]' '[:lower:]')
+
+choose_leaf_for_n() {
+    local n=$1
+    local target=${FMM_LEAF_TARGET:-"100"}
+    local base=300000
+    local min_leaf=25
+    local max_leaf=400
+    local leaf=$target
+
+    if [ "$n" -le 0 ]; then
+        echo "$leaf"
+        return
+    fi
+
+    if [ "$n" -ge "$base" ]; then
+        leaf=$target
+        while [ $((leaf * 8)) -le "$max_leaf" ] && [ $((n / base)) -ge 8 ]; do
+            leaf=$((leaf * 2))
+            n=$((n / 8))
+        done
+    else
+        leaf=$target
+        while [ $((leaf / 2)) -ge "$min_leaf" ] && [ $((base / n)) -ge 8 ]; do
+            leaf=$((leaf / 2))
+            base=$((base / 8))
+        done
+    fi
+
+    if [ "$leaf" -lt "$min_leaf" ]; then
+        leaf=$min_leaf
+    elif [ "$leaf" -gt "$max_leaf" ]; then
+        leaf=$max_leaf
+    fi
+
+    echo "$leaf"
+}
+
+guard_depth() {
+    local depth=$1
+    if [ "$warn_shallow_depth" = "0" ]; then
+        return 0
+    fi
+    if [ "$depth" -ge 0 ] && [ "$min_fmm_depth" -ge 0 ] && [ "$depth" -lt "$min_fmm_depth" ]; then
+        echo "Error: fmm_depth=$depth is below MIN_FMM_DEPTH=$min_fmm_depth. Refusing shallow depth." >&2
+        exit 1
+    fi
+}
 if [ "$method" = "all" ] || [ "$method" = "both" ] || [ "$method" = "compare" ]; then
     echo "Running combined Barnes-Hut + FMM benchmarks..."
 
@@ -233,7 +293,7 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_grid" != "0" ]; then
     echo "order leaf runtime distance_error energy_drift relative_energy_error" > "$data_grid_file"
 fi
 if [ "$method" = "fmm" ] && [ "$sweep_fmm_adaptive" != "0" ]; then
-    echo "adaptive runtime distance_error energy_drift relative_energy_error" > "$data_adaptive_file"
+    echo "adaptive_theta runtime distance_error energy_drift relative_energy_error" > "$data_adaptive_file"
 fi
 
 # Parameter Ranges
@@ -245,6 +305,24 @@ if [ "$method" = "bh" ]; then
     accuracy_values=(0.1 0.5 0.7 0.9 1.05 1.2 1.4 1.5 2.0)
 else
     accuracy_values=(2 3 4 5 6 7)
+fi
+
+# Optional overrides for smaller/local runs:
+#   BODY_COUNTS="1000 5000"
+#   NODE_COUNTS="1 2"
+#   THREAD_COUNTS="1 2 4 8"
+#   ACCURACY_VALUES="2 3 4"
+if [ -n "${BODY_COUNTS:-}" ]; then
+    read -r -a body_counts <<<"$BODY_COUNTS"
+fi
+if [ -n "${NODE_COUNTS:-}" ]; then
+    read -r -a node_counts <<<"$NODE_COUNTS"
+fi
+if [ -n "${THREAD_COUNTS:-}" ]; then
+    read -r -a thread_counts <<<"$THREAD_COUNTS"
+fi
+if [ -n "${ACCURACY_VALUES:-}" ]; then
+    read -r -a accuracy_values <<<"$ACCURACY_VALUES"
 fi
 
 # Check if we're on cluster (SLURM) or local
@@ -310,6 +388,7 @@ fi
 #   4. accuracy parameter (theta or order)
 #   5. fmm adaptive flag (0/1, optional)
 #   6. benchmark mode (1=disable outputs, 0=write final CSV/PVD, optional)
+#   7. adaptive theta (optional; overrides FMM_ADAPTIVE_THETA for this run)
 # Returns:
 #   simulation_time total_time initial_energy final_energy energy_drift
 run_simulation() {
@@ -319,6 +398,7 @@ run_simulation() {
     local current_param=$4
     local adaptive_flag=${5:-$fmm_adaptive_default}
     local benchmark_mode=${6:-1}
+    local adaptive_theta_override=${7:-$fmm_adaptive_theta}
     if [ "$IS_CLUSTER" = true ] && [ -n "${SLURM_CPUS_PER_TASK:-}" ] && [ "$threads" -gt "$SLURM_CPUS_PER_TASK" ]; then
         echo "Warning: Requested threads ($threads) exceed SLURM_CPUS_PER_TASK ($SLURM_CPUS_PER_TASK); capping." >&2
         threads="$SLURM_CPUS_PER_TASK"
@@ -346,9 +426,13 @@ run_simulation() {
             current_leaf="$fmm_leaf_adaptive"
             current_depth="$fmm_depth_adaptive"
         fi
-        algo_args="--method fmm --fmm-p $current_param --fmm-leaf $current_leaf --fmm-depth $current_depth"
+        if [ "$fmm_leaf_auto" != "0" ] && [ "$adaptive_flag" = "0" ]; then
+            current_leaf="$(choose_leaf_for_n "$bodies")"
+        fi
+        guard_depth "$current_depth"
+        algo_args="--method fmm --fmm-p $current_param --fmm-leaf $current_leaf --fmm-depth $current_depth --fmm-theta $fmm_theta"
         if [ "$adaptive_flag" != "0" ]; then
-            algo_args="$algo_args --fmm-adaptive"
+            algo_args="$algo_args --fmm-adaptive --fmm-adaptive-theta $adaptive_theta_override"
         fi
     fi
 
@@ -542,6 +626,8 @@ cat > "$benchmark_dir/benchmark_meta.json" <<EOF
   "fmm_leaf_adaptive": $fmm_leaf_adaptive,
   "fmm_depth": $fmm_depth,
   "fmm_depth_adaptive": "$fmm_depth_adaptive",
+  "fmm_theta": $fmm_theta,
+  "fmm_adaptive_theta": $fmm_adaptive_theta,
   "fmm_adaptive_default": $fmm_adaptive_default
 }
 EOF
@@ -1169,14 +1255,19 @@ fi
 # Optional Phase 8: Runtime and Error vs. Adaptive FMM
 # =======================
 if [ "$method" = "fmm" ] && [ "$sweep_fmm_adaptive" != "0" ]; then
-    echo "Starting Phase 8: Runtime and Energy Drift vs. adaptive tree (p=$fmm_order, leaf=$fmm_leaf_adaptive, depth=$fmm_depth_adaptive)"
+    echo "Starting Phase 8: Runtime and Energy Drift vs. adaptive theta (p=$fmm_order, leaf=$fmm_leaf_adaptive, depth=$fmm_depth_adaptive)"
 
     sorted_adaptive_values=($(printf "%s\n" "${fmm_adaptive_values[@]}" | sort -n))
 
     adaptive_reference_found=false
     for attempt_adaptive in "${sorted_adaptive_values[@]}"; do
-        echo "Attempting adaptive reference run with adaptive=$attempt_adaptive"
-        metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" "$attempt_adaptive" 0)
+        if [ "$attempt_adaptive" = "0" ]; then
+            echo "Attempting adaptive reference run with uniform baseline"
+            metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" 0 0)
+        else
+            echo "Attempting adaptive reference run with adaptive_theta=$attempt_adaptive"
+            metrics_ref=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" 1 0 "$attempt_adaptive")
+        fi
         runtime_ref=$(select_runtime "$metrics_ref")
         energy_drift_ref=$(echo "$metrics_ref" | awk '{print $5}')
         if [ "$runtime_ref" != "na" ] && [ "$energy_drift_ref" != "na" ]; then
@@ -1184,7 +1275,7 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_adaptive" != "0" ]; then
             adaptive_reference_found=true
             break
         fi
-        echo "Warning: adaptive reference run failed for adaptive=$attempt_adaptive, trying next value..." >&2
+        echo "Warning: adaptive reference run failed for adaptive_theta=$attempt_adaptive, trying next value..." >&2
     done
 
     if [ "$adaptive_reference_found" = false ]; then
@@ -1203,9 +1294,13 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_adaptive" != "0" ]; then
         if [ "$current_adaptive" = "$adaptive_reference_param" ]; then
             continue
         fi
-        echo "Running adaptive sweep with adaptive=$current_adaptive"
-
-        metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" "$current_adaptive" 0)
+        if [ "$current_adaptive" = "0" ]; then
+            echo "Running adaptive sweep with uniform baseline"
+            metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" 0 0)
+        else
+            echo "Running adaptive sweep with adaptive_theta=$current_adaptive"
+            metrics=$(run_simulation "$fixed_bodies" "$fixed_nodes" "$fixed_threads" "$fmm_order" 1 0 "$current_adaptive")
+        fi
         runtime=$(select_runtime "$metrics")
         energy_drift=$(echo "$metrics" | awk '{print $5}')
 
@@ -1228,7 +1323,7 @@ PY
         fi
 
         if [ ! -f "$scenario_save_path" ]; then
-            echo "Error: Expected final state file not found after adaptive=$current_adaptive run: $scenario_save_path" >&2
+            echo "Error: Expected final state file not found after adaptive_theta=$current_adaptive run: $scenario_save_path" >&2
             exit 1
         fi
         distance_error=$(compute_distance_error "$reference_adaptive_state_file" "$scenario_save_path")
@@ -1446,16 +1541,14 @@ if [ "$method" = "fmm" ] && [ "$sweep_fmm_adaptive" != "0" ] && [ -f "$data_adap
         gnuplot <<EOF
 set terminal pngcairo size 1200,800 enhanced font "Arial,12"
 set output "$plot_adaptive_file"
-set title "Runtime and Error vs. Adaptive FMM\n(Bodies: $fixed_bodies, Nodes: $fixed_nodes, Threads: $fixed_threads, p: $fmm_order, leaf: $fmm_leaf_adaptive)"
-set xlabel "adaptive (0=uniform, 1=adaptive)"
+set title "Runtime and Error vs. Adaptive Theta\n(Bodies: $fixed_bodies, Nodes: $fixed_nodes, Threads: $fixed_threads, p: $fmm_order, leaf: $fmm_leaf_adaptive)"
+set xlabel "adaptive_theta (0 = uniform baseline)"
 set ylabel "Simulation Time (s)"
 set y2label "Distance / Energy / Relative Error"
 set grid
 set key outside
 set ytics nomirror
 set y2tics
-set xtics ("uniform" 0, "adaptive" 1)
-
 plot "$data_adaptive_file" using 1:2 with linespoints title "Runtime" lc rgb "blue" pt 7 ps 1.5, \
      "$data_adaptive_file" using 1:3 axes x1y2 with linespoints title "Distance Error" lc rgb "purple" pt 7 ps 1.5, \
      "$data_adaptive_file" using 1:4 axes x1y2 with linespoints title "Energy Drift" lc rgb "red" pt 7 ps 1.5, \

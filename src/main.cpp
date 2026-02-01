@@ -30,6 +30,16 @@
 namespace fs = std::filesystem;
 
 namespace {
+int effectiveNearRadius(const FmmParameters& params) {
+    int radius = std::max(1, std::min(params.near_field_radius, 3));
+    if (!params.adaptive && params.theta > 0.0) {
+        int theta_radius = static_cast<int>(std::floor(1.0 / params.theta));
+        theta_radius = std::max(1, std::min(theta_radius, 3));
+        radius = std::max(radius, theta_radius);
+    }
+    return radius;
+}
+
 void broadcastFmmData(FmmBroadcastData& data, int rank, MPI_Comm comm) {
     int meta_int[2] = {0, 0};
     if (rank == 0) {
@@ -342,6 +352,12 @@ int main(int argc, char* argv[]) {
     int fmm_order = 3;            // FMM expansion order
     int fmm_leaf = 100;           // FMM max bodies per leaf
     int fmm_depth = -1;           // FMM fixed depth override (-1 = auto)
+    double fmm_theta = 0.5;       // FMM well-separation parameter (s / d < theta)
+    std::string fmm_accuracy = "auto"; // FMM accuracy preset: auto|high
+    bool fmm_adaptive = false;    // Enable adaptive FMM tree
+    double fmm_adaptive_theta = 0.5; // Adaptive MAC threshold
+    int fmm_adaptive_task_depth = -1; // Adaptive task depth (-1 = auto)
+    int fmm_adaptive_max_depth = -1; // Adaptive-only max depth override
 
     std::string dt_str;
     std::string t_end_str;
@@ -365,6 +381,12 @@ int main(int argc, char* argv[]) {
             ("fmm-p", "fmm expansion order", cxxopts::value<int>()->default_value("3"))
             ("fmm-leaf", "fmm max bodies per leaf", cxxopts::value<int>()->default_value("100"))
             ("fmm-depth", "fmm fixed depth override (-1 = auto)", cxxopts::value<int>()->default_value("-1"))
+            ("fmm-theta", "fmm well-separation parameter", cxxopts::value<double>()->default_value("0.5"))
+            ("fmm-accuracy", "fmm accuracy preset: auto|high", cxxopts::value<std::string>()->default_value("auto"))
+            ("fmm-adaptive", "enable adaptive FMM tree")
+            ("fmm-adaptive-theta", "adaptive MAC threshold", cxxopts::value<double>()->default_value("0.5"))
+            ("fmm-adaptive-task-depth", "adaptive task depth (-1 = auto)", cxxopts::value<int>()->default_value("-1"))
+            ("fmm-adaptive-max-depth", "adaptive max depth override (-1 = auto)", cxxopts::value<int>()->default_value("-1"))
             ("s,softening", "softening parameter", cxxopts::value<double>()->default_value("1e-11"))
             ("b,bodies", "number of bodies to simulate", cxxopts::value<int>()->default_value("-1"))
             ("log", "enable logging")
@@ -409,6 +431,12 @@ int main(int argc, char* argv[]) {
         fmm_order = result["fmm-p"].as<int>();
         fmm_leaf = result["fmm-leaf"].as<int>();
         fmm_depth = result["fmm-depth"].as<int>();
+        fmm_theta = result["fmm-theta"].as<double>();
+        fmm_accuracy = result["fmm-accuracy"].as<std::string>();
+        fmm_adaptive = result.count("fmm-adaptive") > 0;
+        fmm_adaptive_theta = result["fmm-adaptive-theta"].as<double>();
+        fmm_adaptive_task_depth = result["fmm-adaptive-task-depth"].as<int>();
+        fmm_adaptive_max_depth = result["fmm-adaptive-max-depth"].as<int>();
         softening = result["softening"].as<double>();
         body_count = result["bodies"].as<int>();
 
@@ -436,6 +464,26 @@ int main(int argc, char* argv[]) {
             if (fmm_depth < -1) {
                 throw std::invalid_argument("invalid fmm depth (use -1 for auto or >= 0).");
             }
+            if (fmm_theta <= 0.0) {
+                throw std::invalid_argument("invalid fmm theta (must be > 0).");
+            }
+            if (fmm_accuracy != "auto" && fmm_accuracy != "high") {
+                throw std::invalid_argument("invalid fmm accuracy preset (use auto or high).");
+            }
+            if (fmm_adaptive_theta <= 0.0) {
+                throw std::invalid_argument("invalid fmm adaptive theta (must be > 0).");
+            }
+            if (fmm_adaptive_task_depth < -1) {
+                throw std::invalid_argument("invalid fmm adaptive task depth (use -1 for auto or >= 0).");
+            }
+            if (fmm_adaptive_max_depth < -1) {
+                throw std::invalid_argument("invalid fmm adaptive max depth (use -1 for auto or >= 0).");
+            }
+            if (fmm_accuracy == "high") {
+                // Favor accuracy by forcing a shallow tree and larger leaves.
+                fmm_depth = 1;
+                fmm_leaf = std::max(fmm_leaf, 1000);
+            }
         }
     } catch (const std::exception& e) {
         // handle exceptions during argument parsing
@@ -455,7 +503,12 @@ int main(int argc, char* argv[]) {
         if (method == "bh") {
             LOG(0, "  theta: " << theta);
         } else {
-            LOG(0, "  fmm order: " << fmm_order << ", fmm leaf: " << fmm_leaf << ", fmm depth: " << fmm_depth);
+            LOG(0, "  fmm order: " << fmm_order << ", fmm leaf: " << fmm_leaf << ", fmm depth: " << fmm_depth
+                                  << ", fmm theta: " << fmm_theta << ", fmm accuracy: " << fmm_accuracy
+                                  << ", fmm adaptive: " << (fmm_adaptive ? "true" : "false")
+                                  << ", fmm adaptive theta: " << fmm_adaptive_theta
+                                  << ", fmm adaptive task depth: " << fmm_adaptive_task_depth
+                                  << ", fmm adaptive max depth: " << fmm_adaptive_max_depth);
         }
         LOG(0, "  visualization every " << vs_str << " to " << vs_dir);
         if (body_count > 0) {
@@ -517,8 +570,16 @@ int main(int argc, char* argv[]) {
     fmm_params.order = fmm_order;
     fmm_params.max_leaf_bodies = fmm_leaf;
     fmm_params.max_depth = fmm_depth;
-    fmm_params.adaptive = false;
+    fmm_params.adaptive = fmm_adaptive;
+    fmm_params.adaptive_theta = fmm_adaptive_theta;
+    fmm_params.adaptive_task_depth = fmm_adaptive_task_depth;
+    fmm_params.adaptive_max_depth = fmm_adaptive_max_depth;
+    fmm_params.theta = fmm_theta;
     fmm_params.softening = softening;
+
+    if (fmm_params.adaptive && size > 1 && rank == 0 && logging_enabled) {
+        LOG(0, "Adaptive FMM enabled for multi-rank run; using adaptive LET exchange.");
+    }
 
     if (method == "bh") {
         bool enable_octree_pool = true;
@@ -685,7 +746,6 @@ int main(int argc, char* argv[]) {
                                     G, fmm_tree, fmm_params);
             return;
         }
-
         constexpr int kMaxHardDepth = 20;
         const int global_n = num_bodies;
 
@@ -903,9 +963,13 @@ int main(int argc, char* argv[]) {
         }
 
         const int dim_leaf = 1 << leaf_level;
+        int halo_radius = effectiveNearRadius(fmm_params);
+        if (fmm_params.adaptive && logging_enabled) {
+            LOG(rank, "ADAPTIVE_HALO_RADIUS: near_field_radius=" << halo_radius);
+        }
         std::vector<IntBox> halo_boxes = leaf_boxes;
         for (int r = 0; r < size; ++r) {
-            expandBox(halo_boxes[r], 1, dim_leaf);
+            expandBox(halo_boxes[r], halo_radius, dim_leaf);
         }
 
         std::vector<int> ghost_sendcounts(size, 0);
@@ -975,6 +1039,186 @@ int main(int argc, char* argv[]) {
         fmm_eval_positions = local_positions;
         fmm_eval_masses.insert(fmm_eval_masses.end(), ghost_recv_masses.begin(), ghost_recv_masses.end());
         fmm_eval_positions.insert(fmm_eval_positions.end(), ghost_recv_positions.begin(), ghost_recv_positions.end());
+
+        if (fmm_params.adaptive) {
+            FmmParameters dist_params = fmm_params;
+            dist_params.use_fixed_root = true;
+            dist_params.root_min = bounds.min_corner;
+            dist_params.root_size = bounds.root_size;
+
+            destroyFmmTree(fmm_tree);
+            fmm_tree = buildFmmTreeDistributed(fmm_eval_masses, fmm_eval_positions,
+                                               static_cast<size_t>(local_n), dist_params);
+
+            const int ncoeff = (fmm_order + 1) * (fmm_order + 2) * (fmm_order + 3) / 6;
+            const double cell_size = bounds.root_size / static_cast<double>(1 << leaf_level);
+
+            std::vector<Position> region_centers(size);
+            std::vector<double> region_radii(size, 0.0);
+            for (int r = 0; r < size; ++r) {
+                const IntBox& box = leaf_boxes[r];
+                if (box.empty) {
+                    region_centers[r] = Position{0.0, 0.0, 0.0};
+                    region_radii[r] = 0.0;
+                    continue;
+                }
+                double min_x = bounds.min_corner.x + static_cast<double>(box.min_x) * cell_size;
+                double min_y = bounds.min_corner.y + static_cast<double>(box.min_y) * cell_size;
+                double min_z = bounds.min_corner.z + static_cast<double>(box.min_z) * cell_size;
+                double max_x = bounds.min_corner.x + static_cast<double>(box.max_x + 1) * cell_size;
+                double max_y = bounds.min_corner.y + static_cast<double>(box.max_y + 1) * cell_size;
+                double max_z = bounds.min_corner.z + static_cast<double>(box.max_z + 1) * cell_size;
+                region_centers[r] = Position{0.5 * (min_x + max_x),
+                                             0.5 * (min_y + max_y),
+                                             0.5 * (min_z + max_z)};
+                double dx = max_x - min_x;
+                double dy = max_y - min_y;
+                double dz = max_z - min_z;
+                region_radii[r] = 0.5 * std::sqrt(dx * dx + dy * dy + dz * dz);
+            }
+
+            std::vector<std::vector<int>> send_keys(size);
+            std::vector<std::vector<double>> send_coeffs(size);
+            auto aggregate_by_level = [&](const std::vector<int>& keys,
+                                          const std::vector<double>& coeffs) {
+                std::vector<int> merged_keys;
+                std::vector<double> merged_coeffs;
+                if (keys.empty()) {
+                    return std::pair<std::vector<int>, std::vector<double>>{merged_keys, merged_coeffs};
+                }
+                struct LevelBucket {
+                    std::unordered_map<int, std::vector<double>> by_key;
+                };
+                std::map<int, LevelBucket> levels;
+                size_t node_count = keys.size() / 2;
+                for (size_t i = 0; i < node_count; ++i) {
+                    int level = keys[i * 2];
+                    int key = keys[i * 2 + 1];
+                    auto& bucket = levels[level].by_key[key];
+                    if (bucket.empty()) {
+                        bucket.assign(static_cast<size_t>(ncoeff), 0.0);
+                    }
+                    const double* src = coeffs.data() + i * static_cast<size_t>(ncoeff);
+                    for (int c = 0; c < ncoeff; ++c) {
+                        bucket[static_cast<size_t>(c)] += src[c];
+                    }
+                }
+                for (auto& level_entry : levels) {
+                    std::vector<int> keys_sorted;
+                    keys_sorted.reserve(level_entry.second.by_key.size());
+                    for (const auto& kv : level_entry.second.by_key) {
+                        keys_sorted.push_back(kv.first);
+                    }
+                    std::sort(keys_sorted.begin(), keys_sorted.end());
+                    for (int key : keys_sorted) {
+                        merged_keys.push_back(level_entry.first);
+                        merged_keys.push_back(key);
+                        const auto& bucket = level_entry.second.by_key[key];
+                        merged_coeffs.insert(merged_coeffs.end(), bucket.begin(), bucket.end());
+                    }
+                }
+                return std::pair<std::vector<int>, std::vector<double>>{merged_keys, merged_coeffs};
+            };
+            for (int r = 0; r < size; ++r) {
+                if (r == rank || leaf_boxes[r].empty) {
+                    continue;
+                }
+                exportFmmAdaptiveMultipolesForRegion(fmm_tree, region_centers[r], region_radii[r],
+                                                     fmm_params.adaptive_theta,
+                                                     send_keys[r], send_coeffs[r]);
+                if (!send_keys[r].empty()) {
+                    auto merged = aggregate_by_level(send_keys[r], send_coeffs[r]);
+                    send_keys[r].swap(merged.first);
+                    send_coeffs[r].swap(merged.second);
+                }
+            }
+
+            if (logging_enabled) {
+                long long export_nodes = 0;
+                long long export_coeffs = 0;
+                for (int r = 0; r < size; ++r) {
+                    export_nodes += static_cast<long long>(send_keys[r].size() / 2);
+                    export_coeffs += static_cast<long long>(send_coeffs[r].size());
+                }
+                LOG(rank, "ADAPTIVE_LET_EXPORT: nodes=" << export_nodes
+                                                       << " coeffs=" << export_coeffs);
+            }
+
+            std::vector<int> mp_sendcounts(size, 0);
+            std::vector<int> mp_sendcounts_coeff(size, 0);
+            for (int r = 0; r < size; ++r) {
+                mp_sendcounts[r] = static_cast<int>(send_keys[r].size());
+                mp_sendcounts_coeff[r] = static_cast<int>(send_coeffs[r].size());
+            }
+
+            std::vector<int> mp_recvcounts(size, 0);
+            std::vector<int> mp_recvcounts_coeff(size, 0);
+            MPI_Alltoall(mp_sendcounts.data(), 1, MPI_INT, mp_recvcounts.data(), 1, MPI_INT, MPI_COMM_WORLD);
+            MPI_Alltoall(mp_sendcounts_coeff.data(), 1, MPI_INT, mp_recvcounts_coeff.data(), 1, MPI_INT, MPI_COMM_WORLD);
+
+            std::vector<int> mp_sdispls(size, 0);
+            std::vector<int> mp_sdispls_coeff(size, 0);
+            std::vector<int> mp_rdispls(size, 0);
+            std::vector<int> mp_rdispls_coeff(size, 0);
+            int mp_total_send = 0;
+            int mp_total_send_coeff = 0;
+            int mp_total_recv = 0;
+            int mp_total_recv_coeff = 0;
+            for (int r = 0; r < size; ++r) {
+                mp_sdispls[r] = mp_total_send;
+                mp_sdispls_coeff[r] = mp_total_send_coeff;
+                mp_rdispls[r] = mp_total_recv;
+                mp_rdispls_coeff[r] = mp_total_recv_coeff;
+                mp_total_send += mp_sendcounts[r];
+                mp_total_send_coeff += mp_sendcounts_coeff[r];
+                mp_total_recv += mp_recvcounts[r];
+                mp_total_recv_coeff += mp_recvcounts_coeff[r];
+            }
+
+            std::vector<int> send_keys_flat(mp_total_send);
+            std::vector<double> send_coeffs_flat(mp_total_send_coeff);
+            for (int r = 0; r < size; ++r) {
+                if (send_keys[r].empty()) {
+                    continue;
+                }
+                std::copy(send_keys[r].begin(), send_keys[r].end(),
+                          send_keys_flat.begin() + mp_sdispls[r]);
+                std::copy(send_coeffs[r].begin(), send_coeffs[r].end(),
+                          send_coeffs_flat.begin() + mp_sdispls_coeff[r]);
+            }
+
+            std::vector<int> recv_keys_flat(mp_total_recv);
+            std::vector<double> recv_coeffs_flat(mp_total_recv_coeff);
+            MPI_Alltoallv(send_keys_flat.data(), mp_sendcounts.data(), mp_sdispls.data(), MPI_INT,
+                          recv_keys_flat.data(), mp_recvcounts.data(), mp_rdispls.data(), MPI_INT, MPI_COMM_WORLD);
+            MPI_Alltoallv(send_coeffs_flat.data(), mp_sendcounts_coeff.data(), mp_sdispls_coeff.data(), MPI_DOUBLE,
+                          recv_coeffs_flat.data(), mp_recvcounts_coeff.data(), mp_rdispls_coeff.data(), MPI_DOUBLE, MPI_COMM_WORLD);
+
+            if (!recv_keys_flat.empty()) {
+                if (static_cast<int>(recv_keys_flat.size()) % 2 != 0 ||
+                    static_cast<int>(recv_coeffs_flat.size()) !=
+                        (static_cast<int>(recv_keys_flat.size()) / 2) * ncoeff) {
+                    if (rank == 0) {
+                        std::cerr << "ERROR: adaptive LET receive size mismatch." << std::endl;
+                    }
+                    MPI_Abort(MPI_COMM_WORLD, 1);
+                }
+                auto merged = aggregate_by_level(recv_keys_flat, recv_coeffs_flat);
+                // Level-aware aggregation ensures each (level,key) imported once per rank.
+                importFmmAdaptiveMultipolesByKey(fmm_tree, merged.first, merged.second);
+            }
+
+            if (logging_enabled) {
+                long long import_nodes = static_cast<long long>(recv_keys_flat.size() / 2);
+                long long import_coeffs = static_cast<long long>(recv_coeffs_flat.size());
+                LOG(rank, "ADAPTIVE_LET_IMPORT: nodes=" << import_nodes
+                                                       << " coeffs=" << import_coeffs);
+            }
+
+            recomputeFmmLocals(fmm_tree);
+            evaluateFmmTreeAccelerations(fmm_tree, local_positions, local_accelerations, G);
+            return;
+        }
 
         FmmParameters dist_params = fmm_params;
         dist_params.max_depth = leaf_level;

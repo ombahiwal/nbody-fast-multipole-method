@@ -180,16 +180,17 @@ tests/ & third_party            # 13 GoogleTest suites
 
 The FMM in this project follows the classical Greengard–Rokhlin structure with Cartesian expansions:
 
-1. **Uniform octree build (default)** – A cubic root box encloses all bodies; a leaf level is chosen automatically (or fixed via `--fmm-depth`). The `--fmm-adaptive` flag currently falls back to uniform for correctness.
+1. **Uniform octree build (default)** – A cubic root box encloses all bodies; a leaf level is chosen automatically (or fixed via `--fmm-depth`). When `--fmm-adaptive` is set, the tree refines by leaf occupancy and is 2:1 balanced.
 2. **Upward pass (M2M)** – Leaf multipoles are accumulated from particle offsets, then shifted and summed to parents using binomial translation.
 3. **Interaction list (M2L)** – For each target box, the parent 3×3×3 neighborhood is scanned and the children of those parents outside the near zone (|dx|,|dy|,|dz| ≤ 1) form the classic GR interaction list.
 4. **Downward pass (L2L)** – Parent local expansions are translated to children.
 5. **Evaluation** – Far-field is evaluated from local expansions; near-field is computed directly from neighbor leaves (27 neighbors in uniform mode).
 
 Notes:
-- Cartesian Taylor coefficients are used for multipole/local expansions; kernel series are precomputed per level for the M2L offsets.
+- Cartesian Taylor coefficients are used for multipole/local expansions (multipoles are factorial‑scaled by `1/alpha!`); kernel series are precomputed per level for M2L using offsets `d = target − source`.
 - Softening (ε = 1e‑11 AU) is applied in both FMM and direct kernels for consistency.
-- The implementation is uniform; adaptive refinement is currently disabled in the build path (the flag warns and falls back to uniform).
+- Adaptive mode builds U/V/W/X lists from a MAC-based dual-tree traversal (`--fmm-adaptive-theta`), then applies M2L on V/W/X and direct P2P on U.
+- Distributed/broadcast FMM still expects a uniform tree (adaptive is local-only).
 
 ### Expected numerical differences
 
