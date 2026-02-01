@@ -35,30 +35,6 @@ Acceleration directAcceleration(const std::vector<double>& masses,
     return acc;
 }
 
-Acceleration directAccelerationAt(const std::vector<double>& masses,
-                                  const std::vector<Position>& positions,
-                                  const Position& target,
-                                  double G,
-                                  double softening) {
-    Acceleration acc{0.0, 0.0, 0.0};
-    for (size_t j = 0; j < masses.size(); ++j) {
-        double dx = positions[j].x - target.x;
-        double dy = positions[j].y - target.y;
-        double dz = positions[j].z - target.z;
-        double dist2 = dx * dx + dy * dy + dz * dz + softening * softening;
-        if (dist2 <= 0.0) {
-            continue;
-        }
-        double inv = 1.0 / std::sqrt(dist2);
-        double inv3 = inv * inv * inv;
-        double m = masses[j];
-        acc.ax += G * m * dx * inv3;
-        acc.ay += G * m * dy * inv3;
-        acc.az += G * m * dz * inv3;
-    }
-    return acc;
-}
-
 double directPotential(const std::vector<double>& masses,
                        const std::vector<Position>& positions,
                        const Position& target,

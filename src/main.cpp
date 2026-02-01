@@ -725,7 +725,6 @@ int main(int argc, char* argv[]) {
     auto simulation_start = MPI_Wtime(); // start simulation timing
 
     double t = 0.0;      // current simulation time in days
-    int step = 0;        // simulation step counter
     int vs_counter = 0;  // visualization counter
 
     std::vector<Acceleration> local_accelerations(local_n);
@@ -1408,8 +1407,6 @@ int main(int argc, char* argv[]) {
 
         // advance simulation time
         t += dt_val;
-        step++;
-
         // gather updated positions from all processes for next acceleration calculation
         if (method == "bh") {
             MPI_Allgatherv(local_positions.data(), local_n, MPI_VECTOR,

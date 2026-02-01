@@ -526,13 +526,11 @@ TEST_F(CSVConversionTest, MBAFilter_ZeroDiameter) {
     std::string line;
     std::getline(out, line); // Skip header
     
-    int count = 0;
     bool found_zero = false;
     bool found_valid = false;
     
     while (std::getline(out, line)) {
         if (!line.empty()) {
-            count++;
             if (line.find("MBA_Zero") != std::string::npos) found_zero = true;
             if (line.find("MBA_Valid") != std::string::npos) found_valid = true;
         }
