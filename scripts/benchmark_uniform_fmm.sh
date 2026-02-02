@@ -5,7 +5,7 @@
 #SBATCH --output=uniform_fmm_bench.out
 #SBATCH --error=uniform_fmm_bench.err
 #SBATCH --time=02:00:00
-#SBATCH --nodes=1
+#SBATCH --nodes=4
 #SBATCH --exclusive
 
 set -euo pipefail
@@ -42,9 +42,9 @@ if [ ! -f "CMakeLists.txt" ]; then
 fi
 
 # Defaults
-NODES_ARG="1"
+NODES_ARG="4"
 RANKS_PER_NODE_ARG="1 2 4"
-THREADS_ARG="1 2 4 8 16"
+THREADS_ARG="1 2 4 8 16 32"
 BASE_N=300000
 STEPS=10
 SEED=42
