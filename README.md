@@ -209,6 +209,12 @@ python energy_plots/energyplots.py build/sim_scenario2_*.pvd energy_plots/
 
 ---
 
+## 7. Uniform FMM Benchmarking (cluster ready)
+
+See [docs/BENCHMARKING.md](docs/BENCHMARKING.md) for the uniform‑FMM benchmarking script, scaling studies, tuning sweeps, and plotting instructions.
+
+---
+
 ## 8. Runtime Performance
 
 - **Scenario1** 1541s (25 minutes)
