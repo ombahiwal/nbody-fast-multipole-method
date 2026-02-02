@@ -81,38 +81,40 @@ add_test(NAME test_reference_positions COMMAND test_reference_positions)
 
 
 
-include(CodeCoverage.cmake)
-# Append coverage compiler flags
-APPEND_COVERAGE_COMPILER_FLAGS()
+if(ENABLE_COVERAGE)
+    include(CodeCoverage.cmake)
+    # Append coverage compiler flags
+    APPEND_COVERAGE_COMPILER_FLAGS()
 
-if (LCOV_PATH AND GENHTML_PATH)
-    setup_target_for_coverage_lcov(
-        NAME coverage
-        EXECUTABLE ctest --output-on-failure
-        DEPENDENCIES
-            test_parse_time
-            test_io
-            test_integration
-            test_octree
-            test_barnes_hut
-            test_fmm
-            test_parallel_omp
-            test_parallel_mpi
-            test_kepler_conversion
-            test_csv_conversion
-            test_acc_sym
-            test_global_energies
-            test_octree_pool
-            test_reference_positions
-        LCOV_ARGS "--ignore-errors" "inconsistent" "--ignore-errors" "empty" "--ignore-errors" "unused"
-        GENHTML_ARGS "--ignore-errors" "inconsistent" "--ignore-errors" "corrupt" "--ignore-errors" "category"
-        EXCLUDE
-          "${CMAKE_SOURCE_DIR}/build/*"
-          "/usr/*"
-          "${CMAKE_SOURCE_DIR}/test/*"
-          "${CMAKE_SOURCE_DIR}/include/*"
-        MINIMUM 80
-    )
-else()
-    message(WARNING "lcov/genhtml not found - coverage target disabled.")
+    if (LCOV_PATH AND GENHTML_PATH)
+        setup_target_for_coverage_lcov(
+            NAME coverage
+            EXECUTABLE ctest --output-on-failure
+            DEPENDENCIES
+                test_parse_time
+                test_io
+                test_integration
+                test_octree
+                test_barnes_hut
+                test_fmm
+                test_parallel_omp
+                test_parallel_mpi
+                test_kepler_conversion
+                test_csv_conversion
+                test_acc_sym
+                test_global_energies
+                test_octree_pool
+                test_reference_positions
+            LCOV_ARGS "--ignore-errors" "inconsistent" "--ignore-errors" "empty" "--ignore-errors" "unused"
+            GENHTML_ARGS "--ignore-errors" "inconsistent" "--ignore-errors" "corrupt" "--ignore-errors" "category"
+            EXCLUDE
+              "${CMAKE_SOURCE_DIR}/build/*"
+              "/usr/*"
+              "${CMAKE_SOURCE_DIR}/test/*"
+              "${CMAKE_SOURCE_DIR}/include/*"
+            MINIMUM 80
+        )
+    else()
+        message(WARNING "lcov/genhtml not found - coverage target disabled.")
+    endif()
 endif()

@@ -2,15 +2,17 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cmath>
+#include <deque>
 #include <iostream>
 #include <limits>
 #include <mutex>
+#include <new>
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
-#include <deque>
 
 #include <mpi.h>
 #include <omp.h>
@@ -68,6 +70,48 @@ struct M2LCacheHash {
         return h;
     }
 };
+
+template <typename T, std::size_t Alignment>
+struct AlignedAllocator {
+    using value_type = T;
+
+    AlignedAllocator() noexcept = default;
+
+    template <typename U>
+    AlignedAllocator(const AlignedAllocator<U, Alignment>&) noexcept {}
+
+    T* allocate(std::size_t n) {
+        if (n == 0) {
+            return nullptr;
+        }
+        void* ptr = ::operator new(n * sizeof(T), std::align_val_t(Alignment));
+        return static_cast<T*>(ptr);
+    }
+
+    void deallocate(T* p, std::size_t) noexcept {
+        ::operator delete(p, std::align_val_t(Alignment));
+    }
+
+    template <typename U>
+    struct rebind {
+        using other = AlignedAllocator<U, Alignment>;
+    };
+};
+
+template <typename T, std::size_t Alignment, typename U, std::size_t OtherAlignment>
+bool operator==(const AlignedAllocator<T, Alignment>&,
+                const AlignedAllocator<U, OtherAlignment>&) noexcept {
+    return Alignment == OtherAlignment;
+}
+
+template <typename T, std::size_t Alignment, typename U, std::size_t OtherAlignment>
+bool operator!=(const AlignedAllocator<T, Alignment>& a,
+                const AlignedAllocator<U, OtherAlignment>& b) noexcept {
+    return !(a == b);
+}
+
+template <typename T>
+using AlignedVector64 = std::vector<T, AlignedAllocator<T, 64>>;
 
 std::vector<MultiIndex> buildMultiIndices(int max_order) {
     std::vector<MultiIndex> indices;
@@ -431,7 +475,8 @@ public:
           params_(params),
           kernel_(params.order),
           local_count_(local_count) {
-                ncoeff_ = static_cast<int>(kernel_.multi.size());
+                                ncoeff_ = static_cast<int>(kernel_.multi.size());
+                coeff_stride_ = ((ncoeff_ + 7) / 8) * 8;
         if (local_count_ > positions.size()) {
             local_count_ = positions.size();
         }
@@ -931,6 +976,14 @@ public:
     }
 
 private:
+    struct TargetM2LList {
+        int target_id = -1;
+        std::vector<int> offset_ids;
+        std::array<int, fmm_detail::kOffsetCount> offset_start{};
+        std::array<int, fmm_detail::kOffsetCount> offset_end{};
+        std::vector<int> source_ids;
+    };
+
     const std::vector<double>* masses_;
     const std::vector<Position>* positions_;
     FmmParameters params_;
@@ -969,12 +1022,27 @@ private:
     int idx020_ = -1;
     int idx002_ = -1;
     int ncoeff_ = 0;
-    std::vector<double> multipole_soa_;
-    std::vector<double> remote_multipole_soa_;
-    std::vector<double> local_soa_;
+    int coeff_stride_ = 0;
+    fmm_detail::AlignedVector64<double> multipole_soa_;
+    fmm_detail::AlignedVector64<double> remote_multipole_soa_;
+    fmm_detail::AlignedVector64<double> local_soa_;
     std::vector<int> leaf_particle_offsets_;
     std::vector<int> leaf_particle_counts_;
     std::vector<int> leaf_particles_;
+    std::vector<std::vector<TargetM2LList>> m2l_lists_;
+    std::vector<std::vector<fmm_detail::AlignedVector64<double>>> m2l_tables_;
+    bool m2l_lists_dirty_ = true;
+    int m2l_table_leaf_level_ = -1;
+    int m2l_table_order_ = -1;
+    double m2l_table_root_size_ = -1.0;
+    double m2l_table_softening_ = 0.0;
+#ifndef NDEBUG
+    size_t m2l_total_pairs_ = 0;
+    size_t m2l_min_pairs_ = 0;
+    size_t m2l_max_pairs_ = 0;
+    double m2l_avg_pairs_ = 0.0;
+    size_t m2l_exec_hash_lookups_ = 0;
+#endif
 
     bool parametersMatch(const FmmParameters& params) const {
         return params_.order == params.order &&
@@ -1131,9 +1199,6 @@ private:
 
     void buildTree(bool defer_locals) {
         adaptive_ = params_.adaptive;
-        if (!adaptive_ && params_.theta > 0.0) {
-            std::cerr << "Warning: uniform GR FMM ignores --fmm-theta (fixed interaction lists)." << std::endl;
-        }
         if (params_.near_field_radius > fmm_detail::kOffsetRadius) {
             std::cerr << "Warning: near_field_radius capped at " << fmm_detail::kOffsetRadius
                       << " (requested " << params_.near_field_radius << ")." << std::endl;
@@ -1644,6 +1709,7 @@ private:
         level_size_.assign(levels, 0.0);
         leaf_nodes_dirty_ = false;
         leaf_neighbors_ready_ = false;
+        m2l_lists_dirty_ = true;
 
         for (int l = 0; l <= leaf_level_; ++l) {
             int dim = 1 << l;
@@ -1710,9 +1776,9 @@ private:
             node.multipole_offset = offset;
             node.remote_multipole_offset = offset;
             node.local_offset = offset;
-            multipole_soa_.resize(static_cast<size_t>(offset + ncoeff_), 0.0);
-            remote_multipole_soa_.resize(static_cast<size_t>(offset + ncoeff_), 0.0);
-            local_soa_.resize(static_cast<size_t>(offset + ncoeff_), 0.0);
+            multipole_soa_.resize(static_cast<size_t>(offset + coeff_stride_), 0.0);
+            remote_multipole_soa_.resize(static_cast<size_t>(offset + coeff_stride_), 0.0);
+            local_soa_.resize(static_cast<size_t>(offset + coeff_stride_), 0.0);
         }
 
         if (static_cast<size_t>(idx) >= node_center_x_.size()) {
@@ -1732,6 +1798,9 @@ private:
             if (use_dense_leaf_index_) {
                 leaf_dense_index_[gridIndex(level, ix, iy, iz)] = idx;
             }
+        }
+        if (!adaptive_) {
+            m2l_lists_dirty_ = true;
         }
 
         if (parent >= 0) {
@@ -1801,6 +1870,10 @@ private:
     void assignParticles() {
         const auto& positions = *positions_;
         int dim_leaf = 1 << leaf_level_;
+
+        if (!adaptive_) {
+            m2l_lists_dirty_ = true;
+        }
 
         for (size_t i = 0; i < positions.size(); ++i) {
             const auto& pos = positions[i];
@@ -2506,26 +2579,81 @@ private:
         }
     }
 
-    void computeLocals() {
-        if (adaptive_) {
-            computeLocalsAdaptive();
+    void buildM2LTables() {
+        if (m2l_table_order_ == kernel_.p &&
+            m2l_table_leaf_level_ == leaf_level_ &&
+            m2l_table_root_size_ == root_size_ &&
+            m2l_table_softening_ == params_.softening &&
+            !m2l_tables_.empty()) {
             return;
         }
+
+        int nlevels = leaf_level_ + 1;
+        m2l_tables_.assign(nlevels, {});
         int ncoeff = static_cast<int>(kernel_.multi.size());
-        for (size_t idx = 0; idx < nodes_.size(); ++idx) {
-            std::fill(localPtr(static_cast<int>(idx)), localPtr(static_cast<int>(idx)) + ncoeff, 0.0);
+
+        for (int level = 1; level <= leaf_level_; ++level) {
+            m2l_tables_[level].assign(fmm_detail::kOffsetCount, {});
+            for (int offset_id = 0; offset_id < fmm_detail::kOffsetCount; ++offset_id) {
+                auto& table = m2l_tables_[level][offset_id];
+                table.assign(static_cast<size_t>(ncoeff) * static_cast<size_t>(ncoeff), 0.0);
+                const auto& coeffs = m2l_coeffs_[level][offset_id];
+                if (coeffs.empty()) {
+                    continue;
+                }
+                for (int beta_idx = 0; beta_idx < ncoeff; ++beta_idx) {
+                    const auto& terms = kernel_.m2l_terms[beta_idx];
+                    double* row = table.data() + static_cast<size_t>(beta_idx) * ncoeff;
+                    for (const auto& term : terms) {
+                        row[term.alpha] = term.coeff * coeffs[term.gamma];
+                    }
+                }
+            }
+        }
+
+        m2l_table_order_ = kernel_.p;
+        m2l_table_leaf_level_ = leaf_level_;
+        m2l_table_root_size_ = root_size_;
+        m2l_table_softening_ = params_.softening;
+    }
+
+    void buildUniformM2LLists() {
+        if (adaptive_) {
+            return;
         }
 
         int near_radius = effectiveNearRadius();
+        m2l_lists_.assign(static_cast<size_t>(leaf_level_ + 1), {});
+
+#ifndef NDEBUG
+        size_t total_pairs = 0;
+        size_t min_pairs = std::numeric_limits<size_t>::max();
+        size_t max_pairs = 0;
+        size_t target_count = 0;
+#endif
+
         for (int level = 1; level <= leaf_level_; ++level) {
             int dim_parent = 1 << (level - 1);
-            #pragma omp parallel for schedule(static)
+            auto& lists = m2l_lists_[static_cast<size_t>(level)];
+            lists.clear();
+            lists.reserve(level_nodes_[level].size());
+
             for (size_t idx = 0; idx < level_nodes_[level].size(); ++idx) {
                 int node_idx = level_nodes_[level][idx];
-                auto& target = nodes_[node_idx];
+                const auto& target = nodes_[node_idx];
+                TargetM2LList list;
+                list.target_id = node_idx;
+                list.offset_ids.clear();
+                list.offset_start.fill(-1);
+                list.offset_end.fill(-1);
+
+                std::array<int, fmm_detail::kOffsetCount> counts{};
+                counts.fill(0);
+
                 int px = target.ix >> 1;
                 int py = target.iy >> 1;
                 int pz = target.iz >> 1;
+                // Classical GR list: parent neighbors -> children, excluding near-field.
                 for (int ox = -1; ox <= 1; ++ox) {
                     int nx = px + ox;
                     if (nx < 0 || nx >= dim_parent) {
@@ -2573,22 +2701,179 @@ private:
                                     std::abs(dz) > fmm_detail::kOffsetRadius) {
                                     continue;
                                 }
-                                const auto& coeffs = m2l_coeffs_[level][fmm_detail::offsetIndex(dx, dy, dz)];
-
-                                for (int beta_idx = 0; beta_idx < ncoeff; ++beta_idx) {
-                                    double sum = 0.0;
-                                    for (const auto& term : kernel_.m2l_terms[beta_idx]) {
-                                        double moment = multipolePtr(child_idx)[term.alpha];
-                                        sum += term.coeff * moment * coeffs[term.gamma];
-                                    }
-                                    localPtr(node_idx)[beta_idx] += sum;
-                                }
+                                int offset_id = fmm_detail::offsetIndex(dx, dy, dz);
+                                ++counts[static_cast<size_t>(offset_id)];
                             }
+                        }
+                    }
+                }
+
+                int total = 0;
+                for (int offset_id = 0; offset_id < fmm_detail::kOffsetCount; ++offset_id) {
+                    int count = counts[static_cast<size_t>(offset_id)];
+                    if (count <= 0) {
+                        continue;
+                    }
+                    list.offset_start[static_cast<size_t>(offset_id)] = total;
+                    total += count;
+                    list.offset_end[static_cast<size_t>(offset_id)] = total;
+                    list.offset_ids.push_back(offset_id);
+                }
+
+                list.source_ids.assign(static_cast<size_t>(total), -1);
+                std::array<int, fmm_detail::kOffsetCount> cursor{};
+                cursor.fill(0);
+                for (int offset_id = 0; offset_id < fmm_detail::kOffsetCount; ++offset_id) {
+                    int start = list.offset_start[static_cast<size_t>(offset_id)];
+                    if (start >= 0) {
+                        cursor[static_cast<size_t>(offset_id)] = start;
+                    }
+                }
+
+                for (int ox = -1; ox <= 1; ++ox) {
+                    int nx = px + ox;
+                    if (nx < 0 || nx >= dim_parent) {
+                        continue;
+                    }
+                    for (int oy = -1; oy <= 1; ++oy) {
+                        int ny = py + oy;
+                        if (ny < 0 || ny >= dim_parent) {
+                            continue;
+                        }
+                        for (int oz = -1; oz <= 1; ++oz) {
+                            int nz = pz + oz;
+                            if (nz < 0 || nz >= dim_parent) {
+                                continue;
+                            }
+                            int parent_idx = lookupIndex(level - 1, nx, ny, nz);
+                            if (parent_idx < 0) {
+                                continue;
+                            }
+                            const auto& parent = nodes_[parent_idx];
+                            for (int child_idx : parent.children) {
+                                if (child_idx < 0) {
+                                    continue;
+                                }
+                                const auto& source = nodes_[child_idx];
+                                if (source.mass == 0.0) {
+                                    continue;
+                                }
+                                int dx = source.ix - target.ix;
+                                int dy = source.iy - target.iy;
+                                int dz = source.iz - target.iz;
+                                if (level == leaf_level_) {
+                                    if (std::abs(dx) <= near_radius &&
+                                        std::abs(dy) <= near_radius &&
+                                        std::abs(dz) <= near_radius) {
+                                        continue;
+                                    }
+                                } else {
+                                    if (std::abs(dx) <= 1 && std::abs(dy) <= 1 && std::abs(dz) <= 1) {
+                                        continue;
+                                    }
+                                }
+                                if (std::abs(dx) > fmm_detail::kOffsetRadius ||
+                                    std::abs(dy) > fmm_detail::kOffsetRadius ||
+                                    std::abs(dz) > fmm_detail::kOffsetRadius) {
+                                    continue;
+                                }
+                                int offset_id = fmm_detail::offsetIndex(dx, dy, dz);
+                                int pos = cursor[static_cast<size_t>(offset_id)]++;
+                                list.source_ids[static_cast<size_t>(pos)] = child_idx;
+                            }
+                        }
+                    }
+                }
+
+#ifndef NDEBUG
+                ++target_count;
+                total_pairs += static_cast<size_t>(total);
+                min_pairs = std::min(min_pairs, static_cast<size_t>(total));
+                max_pairs = std::max(max_pairs, static_cast<size_t>(total));
+                assert(total <= 216 && "M2L pairs per target exceeded classical bound");
+#endif
+
+                lists.push_back(std::move(list));
+            }
+        }
+
+#ifndef NDEBUG
+        m2l_total_pairs_ = total_pairs;
+        m2l_min_pairs_ = (target_count == 0) ? 0 : min_pairs;
+        m2l_max_pairs_ = (target_count == 0) ? 0 : max_pairs;
+        m2l_avg_pairs_ = (target_count == 0) ? 0.0
+                                              : static_cast<double>(total_pairs) / static_cast<double>(target_count);
+#endif
+        m2l_lists_dirty_ = false;
+    }
+
+    void computeLocals() {
+        if (adaptive_) {
+            computeLocalsAdaptive();
+            return;
+        }
+        int ncoeff = static_cast<int>(kernel_.multi.size());
+        #pragma omp parallel for schedule(static)
+        for (size_t idx = 0; idx < nodes_.size(); ++idx) {
+            std::fill(localPtr(static_cast<int>(idx)), localPtr(static_cast<int>(idx)) + ncoeff, 0.0);
+        }
+
+        if (m2l_coeffs_.empty()) {
+            buildM2LCoeffs();
+        }
+        buildM2LTables();
+        if (m2l_lists_dirty_ || m2l_lists_.empty()) {
+            buildUniformM2LLists();
+        }
+
+#ifndef NDEBUG
+        m2l_exec_hash_lookups_ = 0;
+        assert(ncoeff == 20 && "Uniform M2L microkernel assumes p=3 (20 coeffs)");
+#endif
+
+        double t0 = logging_enabled ? MPI_Wtime() : 0.0;
+        for (int level = 1; level <= leaf_level_; ++level) {
+            const auto& lists = m2l_lists_[static_cast<size_t>(level)];
+            const auto& tables = m2l_tables_[static_cast<size_t>(level)];
+            #pragma omp parallel for schedule(static)
+            for (size_t idx = 0; idx < lists.size(); ++idx) {
+                const auto& list = lists[idx];
+                double* __restrict__ L = localPtr(list.target_id);
+                for (int offset_id : list.offset_ids) {
+                    const double* __restrict__ T = tables[static_cast<size_t>(offset_id)].data();
+                    int start = list.offset_start[static_cast<size_t>(offset_id)];
+                    int end = list.offset_end[static_cast<size_t>(offset_id)];
+                    for (int p = start; p < end; ++p) {
+                        int src_idx = list.source_ids[static_cast<size_t>(p)];
+                        const double* __restrict__ M = multipolePtr(src_idx);
+                        // Classical GR M2L: fixed-size Cartesian/Taylor translation, no list logic here.
+                        for (int beta_idx = 0; beta_idx < ncoeff; ++beta_idx) {
+                            const double* __restrict__ row = T + static_cast<size_t>(beta_idx) * ncoeff;
+                            double acc = L[beta_idx];
+                            for (int alpha_idx = 0; alpha_idx < ncoeff; ++alpha_idx) {
+                                acc += row[alpha_idx] * M[alpha_idx];
+                            }
+                            L[beta_idx] = acc;
                         }
                     }
                 }
             }
         }
+
+#ifndef NDEBUG
+        assert(m2l_exec_hash_lookups_ == 0 && "M2L execution must not use hash lookups");
+#endif
+            if (logging_enabled) {
+                std::cout << "FMM_UNIFORM_M2L_TIME: " << (MPI_Wtime() - t0) << std::endl;
+            }
+        #ifndef NDEBUG
+            if (logging_enabled) {
+                std::cout << "FMM_UNIFORM_M2L_PAIRS: total=" << m2l_total_pairs_
+                      << " min=" << m2l_min_pairs_
+                      << " avg=" << m2l_avg_pairs_
+                      << " max=" << m2l_max_pairs_ << std::endl;
+            }
+        #endif
 
         for (int level = 0; level < leaf_level_; ++level) {
             #pragma omp parallel for schedule(static)

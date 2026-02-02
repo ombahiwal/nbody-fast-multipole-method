@@ -4,6 +4,8 @@ project(ParallelNBodySimulation
         VERSION 1.0
         LANGUAGES CXX)
 
+option(ENABLE_COVERAGE "Enable code coverage flags" OFF)
+
 # Set default build type to Release
 set(default_build_type "Release")
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)

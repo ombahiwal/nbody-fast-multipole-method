@@ -241,12 +241,15 @@ mkdir -p "$log_dir"
 
 # Data and Plot Files (absolute paths)
 data_bodies_file="$benchmark_dir/data_bodies.dat"
+data_bodies_csv="$benchmark_dir/data_bodies.csv"
 plot_bodies_file="$benchmark_dir/plot_bodies.png"
 
 data_threads_file="$benchmark_dir/data_threads.dat"
+data_threads_csv="$benchmark_dir/data_threads.csv"
 plot_threads_file="$benchmark_dir/plot_threads.png"
 
 data_nodes_file="$benchmark_dir/data_nodes.dat"
+data_nodes_csv="$benchmark_dir/data_nodes.csv"
 plot_nodes_file="$benchmark_dir/plot_nodes.png"
 
 # Optional FMM uniform vs adaptive comparison outputs
@@ -303,8 +306,11 @@ reference_adaptive_state_file="$benchmark_dir/${scenario_base}_adaptive_referenc
 
 # Initialize data files with headers
 echo "bodies nodes threads simulation_time" > "$data_bodies_file"
+echo "bodies,nodes,threads,simulation_time" > "$data_bodies_csv"
 echo "nodes threads simulation_time speedup efficiency" > "$data_threads_file"
+echo "nodes,threads,simulation_time,speedup,efficiency" > "$data_threads_csv"
 echo "threads nodes simulation_time speedup efficiency" > "$data_nodes_file"
+echo "threads,nodes,simulation_time,speedup,efficiency" > "$data_nodes_csv"
 echo "nodes threads bodies simulation_time" > "$data_weak_file"
 if [ "$method" = "bh" ]; then
     echo "theta runtime mean_rel_err energy_drift relative_energy_error" > "$data_accuracy_file"
@@ -659,6 +665,7 @@ for bodies in "${body_counts[@]}"; do
     metrics=$(run_simulation "$bodies" "$fixed_nodes" "$fixed_threads" "$fixed_param")
     runtime=$(select_runtime "$metrics")
     echo "$bodies $fixed_nodes $fixed_threads $runtime" >> "$data_bodies_file"
+    echo "$bodies,$fixed_nodes,$fixed_threads,$runtime" >> "$data_bodies_csv"
 done
 echo "Phase 1 completed."
 
@@ -710,6 +717,7 @@ PY
         fi
     fi
     echo "$fixed_nodes $threads $runtime $speedup $efficiency" >> "$data_threads_file"
+    echo "$fixed_nodes,$threads,$runtime,$speedup,$efficiency" >> "$data_threads_csv"
 done
 echo "Phase 2 completed."
 
@@ -761,6 +769,7 @@ PY
         fi
     fi
     echo "$fixed_threads $nodes $runtime $speedup $efficiency" >> "$data_nodes_file"
+    echo "$fixed_threads,$nodes,$runtime,$speedup,$efficiency" >> "$data_nodes_csv"
 done
 echo "Phase 3 completed."
 

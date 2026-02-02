@@ -2,11 +2,19 @@
 
 # Compare Barnes-Hut vs FMM by running benchmark.sh twice and plotting overlays.
 
+#SBATCH --partition=all
+#SBATCH --job-name="bnchmrk_compare"
+#SBATCH --nodes=4
+#SBATCH --ntasks-per-node=1
+#SBATCH --cpus-per-task=32
+#SBATCH --time=02:00:00
+#SBATCH --exclusive
+
 set -e
 set -o pipefail
 
 if [[ "$1" == "-h" || "$1" == "--help" ]]; then
-    echo "Usage: benchmark/benchmark_compare_methods.sh [file] [dt] [t_end] [vs] [theta] [fmm_order] [fmm_leaf] [fmm_depth]"
+    echo "Usage: benchmark_compare_methods.sh [file] [dt] [t_end] [vs] [theta] [fmm_order] [fmm_leaf] [fmm_depth]"
     echo "Defaults: file=data/scenario2_300000.csv dt=1h t_end=1d vs=1d theta=1.05 fmm_order=3 fmm_leaf=100 fmm_depth=-1"
     exit 0
 fi

@@ -27,6 +27,78 @@ cmake -S . -B build-coverage -DCMAKE_BUILD_TYPE=Debug -DENABLE_COVERAGE=ON
 cmake --build build-coverage --target coverage
 ```
 
+### Debug/Release builds (validation + performance)
+
+```bash
+# Debug (assertions + M2L pair stats in uniform FMM)
+cmake -S . -B build-debug -DCMAKE_BUILD_TYPE=Debug
+cmake --build build-debug -j 8
+
+# Release (performance)
+cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
+cmake --build build-release -j 8
+```
+
+**Note:** coverage flags are only enabled when `-DENABLE_COVERAGE=ON`. Release builds are coverage‑free by default.
+
+### Validation & regression (uniform GR FMM)
+
+```bash
+# Small‑N direct‑sum checks (p=3, uniform)
+OMP_NUM_THREADS=1 build-debug/validate_fmm --n 50  --p 3 --leaf 100 --depth -1 --near-radius 1 --softening 1e-11 --seed 42
+OMP_NUM_THREADS=1 build-debug/validate_fmm --n 200 --p 3 --leaf 100 --depth -1 --near-radius 1 --softening 1e-11 --seed 42
+
+# Regression dump with vectors (CSV mode)
+build-release/validate_fmm --csv data/scenario1.csv --n 200 --dump 50 --dump-vectors \
+  --p 3 --leaf 100 --depth -1 --near-radius 1 --softening 1e-11 --seed 42
+
+# Compare two dumps (baseline vs new)
+python3 tools/compare_regression.py tools_out/new_dump.txt tools_out/baseline_dump.txt
+```
+
+### Comparisons (BH + adaptive=true)
+
+```bash
+# Barnes–Hut vs direct (small N)
+OMP_NUM_THREADS=1 build-debug/validate_fmm --n 200 --p 3 --leaf 100 --depth -1 --near-radius 1 \
+  --softening 1e-11 --seed 42 --bh-compare
+
+# Adaptive FMM vs direct (small N)
+OMP_NUM_THREADS=1 build-debug/validate_fmm --n 200 --p 3 --leaf 100 --depth -1 --near-radius 1 \
+  --softening 1e-11 --seed 42 --adaptive
+```
+
+Or run the full suite:
+
+```bash
+bash tools/run_validation_suite.sh
+```
+
+### N=300k evaluation timing (uniform / BH / adaptive)
+
+```bash
+# Uniform FMM (force eval only)
+for t in 1 2 4 8; do OMP_NUM_THREADS=$t build-release/validate_fmm \
+  --csv-runtime --csv data/scenario2_300000.csv --n 300000 --p 3 --leaf 100 --depth -1 --near-radius 1 --softening 1e-11 --seed 42; done
+
+# Barnes–Hut (force eval only)
+for t in 1 2 4 8; do OMP_NUM_THREADS=$t build-release/validate_fmm \
+  --csv-runtime --bh-runtime --csv data/scenario2_300000.csv --n 300000 --p 3 --leaf 100 --depth -1 --near-radius 1 --softening 1e-11 --seed 42; done
+
+# Adaptive FMM (force eval only)
+for t in 1 2 4 8; do OMP_NUM_THREADS=$t build-release/validate_fmm \
+  --csv-runtime --adaptive --csv data/scenario2_300000.csv --n 300000 --p 3 --leaf 100 --depth -1 --near-radius 1 --softening 1e-11 --seed 42; done
+```
+
+### 4‑node MPI example (uniform FMM)
+
+```bash
+# 4 nodes × 1 rank/node × 8 threads (adjust to your cluster)
+srun --exclusive -N 4 --ntasks-per-node=1 --cpus-per-task=8 \
+  build/simulate --file data/scenario2_300000.csv --dt 1h --t_end 1d --vs 1d \
+  --method fmm --fmm-p 3 --fmm-leaf 100 --log
+```
+
 The build produces two binaries: `simulate` (main solver) and `orbital_converter` (scenario generator). Coverage reports land in `build-coverage/tests/coverage/` and the PDF copy at `LCOV - coverage.info.pdf`.
 
 ---

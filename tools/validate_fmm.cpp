@@ -1643,8 +1643,8 @@ std::string parseStringArg(const std::vector<std::string>& args, const std::stri
 void printUsage(const char* argv0) {
     std::cout << "Usage: " << argv0 << " [--n N] [--p P] [--leaf L] [--depth D] [--near-radius R] [--softening eps] [--box B] [--seed S] [--sweep]\n";
     std::cout << "       " << argv0 << " [random mode] --bh-compare enables BH vs direct comparison (uses --theta).\n";
-    std::cout << "       " << argv0 << " --csv FILE [--n N] [--sample M] [--theta T] [--p P] [--leaf L] [--depth D] [--near-radius R] [--softening eps] [--seed S]\n";
-    std::cout << "       " << argv0 << " --csv FILE --csv-runtime [--n N] [--p P] [--leaf L] [--depth D] [--near-radius R] [--softening eps] [--seed S]\n";
+    std::cout << "       " << argv0 << " --csv FILE [--n N] [--sample M] [--theta T] [--p P] [--leaf L] [--depth D] [--near-radius R] [--softening eps] [--seed S] [--dump N] [--dump-vectors]\n";
+    std::cout << "       " << argv0 << " --csv FILE --csv-runtime [--n N] [--p P] [--leaf L] [--depth D] [--near-radius R] [--softening eps] [--seed S] [--bh-runtime]\n";
     std::cout << "       " << argv0 << " --adaptive-m2l-bench [--n N] [--p P] [--leaf L] [--depth D] [--softening eps] [--seed S] [--bench-iters I]\n";
     std::cout << "       " << argv0 << " --kernel-check [--p P] [--softening eps] [--kdx X] [--kdy Y] [--kdz Z] [--kh H]\n";
     std::cout << "       " << argv0 << " --pair-check [--p P] [--leaf L] [--depth D] [--near-radius R] [--softening eps]\n";
@@ -1661,7 +1661,9 @@ void printUsage(const char* argv0) {
     std::cout << "  Random mode: compares direct O(N^2) vs FMM accelerations on random particles.\n";
     std::cout << "  CSV mode: compares direct O(N^2) vs FMM and BH on a reduced body count.\n";
     std::cout << "  CSV runtime mode: runs FMM only (no direct/BH) for large N.\n";
+    std::cout << "  --bh-runtime: in CSV runtime mode, run Barnes-Hut instead of FMM.\n";
     std::cout << "  --dump N prints N target samples with direct vs approx accelerations (CSV mode only).\n";
+    std::cout << "  --dump-vectors prints ax/ay/az for regression checks (CSV mode only).\n";
     std::cout << "  --sweep runs p in {2,4,6,8} (overrides --p).\n";
 }
 
@@ -1693,6 +1695,7 @@ int main(int argc, char** argv) {
     const bool sh_prototype = hasFlag(args, "--sh-prototype");
     const bool adaptive_m2l_bench = hasFlag(args, "--adaptive-m2l-bench");
     g_bh_compare = hasFlag(args, "--bh-compare");
+    const bool bh_runtime = hasFlag(args, "--bh-runtime");
     g_adaptive = hasFlag(args, "--adaptive");
     std::string csv_file = parseStringArg(args, "--csv", "");
 
@@ -1704,6 +1707,7 @@ int main(int argc, char** argv) {
     int seed = parseIntArg(args, "--seed", 42);
     int sample = parseIntArg(args, "--sample", csv_mode ? 500 : 0);
     int dump = parseIntArg(args, "--dump", 0);
+    const bool dump_vectors = hasFlag(args, "--dump-vectors");
     double theta = parseDoubleArg(args, "--theta", 0.7);
     g_adaptive_theta = parseDoubleArg(args, "--adaptive-theta", g_adaptive_theta);
     g_adaptive_task_depth = parseIntArg(args, "--adaptive-task-depth", g_adaptive_task_depth);
@@ -2163,16 +2167,28 @@ int main(int argc, char** argv) {
         params.adaptive_task_depth = g_adaptive_task_depth;
 
         const double G = 1.0;
-        std::vector<Acceleration> a_fmm(positions.size());
-        FmmTree* tree = nullptr;
-        auto t0 = std::chrono::high_resolution_clock::now();
-        computeAccelerationsFMM(masses, positions, masses, positions, a_fmm, G, tree, params);
-        auto t1 = std::chrono::high_resolution_clock::now();
-        auto tfmm_ms = std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
-        destroyFmmTree(tree);
+        long long runtime_ms = 0;
+        if (bh_runtime) {
+            std::vector<Acceleration> a_bh(positions.size());
+            OctreeNode* root = nullptr;
+            auto t0 = std::chrono::high_resolution_clock::now();
+            computeAccelerations(masses, positions, masses, positions, a_bh, G, theta, softening, root, nullptr);
+            auto t1 = std::chrono::high_resolution_clock::now();
+            runtime_ms = std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
+            delete root;
+        } else {
+            std::vector<Acceleration> a_fmm(positions.size());
+            FmmTree* tree = nullptr;
+            auto t0 = std::chrono::high_resolution_clock::now();
+            computeAccelerationsFMM(masses, positions, masses, positions, a_fmm, G, tree, params);
+            auto t1 = std::chrono::high_resolution_clock::now();
+            runtime_ms = std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
+            destroyFmmTree(tree);
+        }
 
         std::cout << "CSV-RUNTIME=" << csv_file
                   << " N=" << masses.size()
+                  << " method=" << (bh_runtime ? "bh" : (g_adaptive ? "fmm_adaptive" : "fmm_uniform"))
                   << " p=" << p
                   << " leaf=" << leaf
                   << " depth=" << depth
@@ -2181,7 +2197,7 @@ int main(int argc, char** argv) {
                   << " adaptive=" << (g_adaptive ? 1 : 0)
                   << " adaptive_theta=" << g_adaptive_theta
                   << " adaptive_task_depth=" << g_adaptive_task_depth
-                  << " | runtime " << tfmm_ms << " ms\n";
+                  << " | runtime " << runtime_ms << " ms\n";
         return 0;
     }
 
@@ -2279,6 +2295,9 @@ int main(int argc, char** argv) {
             };
 
             std::cout << "SAMPLES (target, |a_dir|, |a_fmm|, |a_bh|, rel_fmm, rel_bh, |a_fmm_local|, |a_fmm_near|, |a_dir_near|, |a_dir_far|)\n";
+            if (dump_vectors) {
+                std::cout << "SAMPLES_VEC (target ax_dir ay_dir az_dir ax_fmm ay_fmm az_fmm ax_bh ay_bh az_bh)\n";
+            }
             for (int target : targets) {
                 Acceleration ref = directAcceleration(masses, positions, target, 1.48812e-34, softening);
                 const auto& fmm = a_fmm[static_cast<size_t>(target)];
@@ -2343,6 +2362,14 @@ int main(int argc, char** argv) {
                           << fmm_near_n << " "
                           << near_n << " "
                           << far_n << std::defaultfloat << "\n";
+                if (dump_vectors) {
+                    std::cout << target << " "
+                              << std::scientific
+                              << ref.ax << " " << ref.ay << " " << ref.az << " "
+                              << fmm.ax << " " << fmm.ay << " " << fmm.az << " "
+                              << bh.ax << " " << bh.ay << " " << bh.az
+                              << std::defaultfloat << "\n";
+                }
             }
 
             destroyFmmTree(tree);
