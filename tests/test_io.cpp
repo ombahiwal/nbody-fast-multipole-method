@@ -371,15 +371,19 @@ TEST_F(IOTest, WriteVTPFile_EmptyVectors) {
 
     const std::string output_dir = test_dir;
 
-    // writeVTPFile should return early for empty vectors
+    // writeVTPFile should still emit a valid (empty) VTP for rank consistency
     writeVTPFile(rank, vs_counter, masses, positions, velocities,
                  accelerations, names, orbit_classes,
                  ids, 5.0, -10.0, -5.0, 2.0,
                  output_dir);
 
-    // Should not create file for empty vectors
+    // Should create file even for empty vectors
     const std::string vtp_file = output_dir + "/0/sim.1.vtp";
-    EXPECT_FALSE(std::filesystem::exists(vtp_file));
+    ASSERT_TRUE(std::filesystem::exists(vtp_file));
+    std::ifstream file(vtp_file);
+    std::string content((std::istreambuf_iterator<char>(file)), {});
+    file.close();
+    EXPECT_NE(content.find("<VTKFile"), std::string::npos);
 }
 
 TEST_F(IOTest, WriteVTPFile_MismatchedSizes) {
