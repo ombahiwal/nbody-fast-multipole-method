@@ -167,10 +167,41 @@ echo "  fmm_leaf:       ${FMM_LEAF:-100}"
 echo "  fmm_adapt_theta:${FMM_ADAPTIVE_THETA:-0.8}"
 echo ""
 
+preflight_cluster() {
+    if [ -n "${SLURM_JOB_ID:-}" ]; then
+        if ! command -v srun >/dev/null 2>&1; then
+            echo -e "${RED}Error: srun not found in PATH while running under SLURM.${NC}" >&2
+            exit 1
+        fi
+        local nodes_req=4
+        local nodes_alloc=${SLURM_JOB_NUM_NODES:-${SLURM_NNODES:-0}}
+        if [ "$nodes_alloc" -gt 0 ] && [ "$nodes_alloc" -lt "$nodes_req" ]; then
+            echo -e "${RED}Error: SLURM allocation has $nodes_alloc nodes, but script requires $nodes_req.${NC}" >&2
+            exit 1
+        fi
+        if [ -z "${SLURM_CPUS_PER_TASK:-}" ] || [ "$SLURM_CPUS_PER_TASK" -le 0 ]; then
+            echo -e "${YELLOW}Warning: SLURM_CPUS_PER_TASK not set; using detected CPU count.${NC}" >&2
+        fi
+    fi
+}
+
+ensure_writable_dir() {
+    local dir="$1"
+    mkdir -p "$dir"
+    local probe="$dir/.write_test_$$"
+    if ! ( : > "$probe" ) 2>/dev/null; then
+        echo -e "${RED}Error: Cannot write to output directory: $dir${NC}" >&2
+        exit 1
+    fi
+    rm -f "$probe"
+}
+
 # Enforce FMM-only runs
 if [ -n "${METHOD:-}" ] && [ "$METHOD" != "fmm" ]; then
     echo -e "${YELLOW}Warning: METHOD=$METHOD ignored; Scenario 2 is FMM-only.${NC}"
 fi
+
+preflight_cluster
 
 # Navigate to build directory
 cd build
@@ -194,15 +225,15 @@ for RUN_ADAPTIVE in "${ADAPTIVE_RUNS[@]}"; do
     if [ "$RUN_ADAPTIVE" = "1" ]; then
         RUN_SUFFIX="adaptive"
     fi
-    VS_DIR="sim_s2_${RUN_SUFFIX}"
+    VS_DIR="$SCRIPT_DIR/sim_s2_${RUN_SUFFIX}"
     ADAPTIVE_THETA_FLAG=""
     if [ "$RUN_ADAPTIVE" = "1" ]; then
         ADAPTIVE_FLAG="--fmm-adaptive"
         ADAPTIVE_THETA_FLAG="--fmm-adaptive-theta ${FMM_ADAPTIVE_THETA:-0.8}"
     fi
 
-    # Create output directory for this run
-    mkdir -p "$VS_DIR"
+    # Create output directory for this run and verify it is writable
+    ensure_writable_dir "$VS_DIR"
 
     echo "Adaptive run: $RUN_ADAPTIVE"
     echo "Command:"
@@ -212,7 +243,7 @@ for RUN_ADAPTIVE in "${ADAPTIVE_RUNS[@]}"; do
         --dt 1h \
         --t_end 1y \
         --vs 7d \
-        --vs_dir sim_s2 \
+        --vs_dir $VS_DIR \
         --method fmm --fmm-p ${FMM_ORDER:-3} --fmm-leaf ${FMM_LEAF:-100} \
         $ADAPTIVE_FLAG $ADAPTIVE_THETA_FLAG
 EOF

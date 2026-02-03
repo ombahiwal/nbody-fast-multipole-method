@@ -162,7 +162,6 @@ void writeVTPFile(int rank, int vs_counter,
     namespace fs = std::filesystem;
 
     int numPoints = static_cast<int>(local_masses.size());
-    if (numPoints == 0) return;
 
     std::vector<int> body_ids;
     if (!local_ids.empty() && static_cast<int>(local_ids.size()) == numPoints) {
