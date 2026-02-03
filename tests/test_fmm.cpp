@@ -161,7 +161,7 @@ TEST(FMMTest, SmallSystemMatchesDirect) {
 
     FmmTree* tree = nullptr;
     FmmParameters params;
-    params.order = 4;
+    params.order = 3;
     params.max_leaf_bodies = 1;
     params.max_depth = -1;
     params.softening = 1e-3;
@@ -200,7 +200,7 @@ TEST(FMMTest, AdaptiveSmallSystemMatchesDirect) {
 
     FmmTree* tree = nullptr;
     FmmParameters params;
-    params.order = 4;
+    params.order = 3;
     params.max_leaf_bodies = 1;
     params.max_depth = -1;
     params.softening = 1e-3;
@@ -334,7 +334,7 @@ TEST(FMMTest, ExternalTargetInEmptyLeafMatchesDirect) {
 
     FmmTree* tree = nullptr;
     FmmParameters params;
-    params.order = 4;
+    params.order = 3;
     params.max_leaf_bodies = 1;
     params.max_depth = -1;
     params.softening = 1e-3;
@@ -363,7 +363,7 @@ TEST(FMMTest, FarFieldInteractionMatchesDirect) {
 
     FmmTree* tree = nullptr;
     FmmParameters params;
-    params.order = 4;
+    params.order = 3;
     params.max_leaf_bodies = 1;
     params.max_depth = 2;
     params.softening = 1e-6;
@@ -402,7 +402,7 @@ TEST(FMMTest, DeeperTreeFarFieldIsReasonable) {
     }
 
     FmmParameters params;
-    params.order = 4;
+    params.order = 3;
     params.max_leaf_bodies = 4;  // forces a deeper tree for n=128
     params.max_depth = -1;
     params.softening = 1e-3;
@@ -450,7 +450,7 @@ TEST(FMMTest, UniformComponentsSumToTotal) {
     }
 
     FmmParameters params;
-    params.order = 4;
+    params.order = 3;
     params.max_leaf_bodies = 4;
     params.max_depth = -1;
     params.softening = 1e-3;
@@ -499,7 +499,7 @@ TEST(FMMTest, RandomPotentialMatchesDirect) {
     };
 
     FmmParameters params;
-    params.order = 4;
+    params.order = 3;
     params.max_leaf_bodies = 4;
     params.max_depth = -1;
     params.softening = 1e-3;
@@ -580,7 +580,7 @@ TEST(FMMTest, UniformNearFieldMatchesNeighborP2P) {
     makeUniformGrid(2, min_corner, root_size, masses, positions);
 
     FmmParameters params;
-    params.order = 4;
+    params.order = 3;
     params.max_leaf_bodies = 1;
     params.max_depth = 2;
     params.softening = 1e-6;

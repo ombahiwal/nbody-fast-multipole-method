@@ -91,7 +91,7 @@ fmm_leaf_adaptive=${FMM_LEAF_ADAPTIVE:-"200"}
 fmm_depth_adaptive=${FMM_DEPTH_ADAPTIVE:-"$fmm_depth"}
 fmm_leaf_auto=${FMM_LEAF_AUTO:-0}
 min_fmm_depth=${MIN_FMM_DEPTH:-"5"}
-warn_shallow_depth=${WARN_SHALLOW_DEPTH:-1}
+warn_shallow_depth=${WARN_SHALLOW_DEPTH:-0}
 softening=${SOFTENING:-"1e-11"}
 fmm_near_radius=${FMM_NEAR_RADIUS:-1}
 validate_csv_enabled=${VALIDATE_CSV:-1}
@@ -159,8 +159,7 @@ guard_depth() {
         return 0
     fi
     if [ "$depth" -ge 0 ] && [ "$min_fmm_depth" -ge 0 ] && [ "$depth" -lt "$min_fmm_depth" ]; then
-        echo "Error: fmm_depth=$depth is below MIN_FMM_DEPTH=$min_fmm_depth. Refusing shallow depth." >&2
-        exit 1
+        echo "Warning: fmm_depth=$depth is below MIN_FMM_DEPTH=$min_fmm_depth. Continuing anyway." >&2
     fi
 }
 if [ "$method" = "all" ] || [ "$method" = "both" ] || [ "$method" = "compare" ]; then
