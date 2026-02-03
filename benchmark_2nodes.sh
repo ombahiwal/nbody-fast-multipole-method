@@ -8,52 +8,97 @@
 #SBATCH --time=02:00:00
 #SBATCH --nodes=2
 #SBATCH --exclusive
+set -e
+set -o pipefail
 
-compute_accuracy_error() {
-    local method=$1
-    local current_param=$2
-    compute_accuracy_error() {
-        local method=$1
-        local current_param=$2
-        local current_leaf=$3
-        local current_depth=$4
+# Resolve project root (similar to benchmark.sh)
+if [ -n "${SLURM_SUBMIT_DIR:-}" ]; then
+    PROJECT_ROOT="$SLURM_SUBMIT_DIR"
+elif [ -n "${BASH_SOURCE[0]}" ]; then
+    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    PROJECT_ROOT="$(cd "$SCRIPT_DIR" && pwd)"
+else
+    PROJECT_ROOT="$(pwd)"
+fi
 
-        if [ "$validate_csv_enabled" = "0" ]; then
-            echo "na"
-            return
-        fi
+cd "$PROJECT_ROOT" || {
+    echo "Error: Cannot change to project root directory: $PROJECT_ROOT" >&2
+    exit 1
+}
 
-        local validate_binary="$BUILD_DIR/validate_fmm"
-        if [ ! -x "$validate_binary" ]; then
-            echo "na"
-            return
-        fi
+if [ ! -f "CMakeLists.txt" ]; then
+    echo "Error: Must run from project root directory" >&2
+    exit 1
+fi
 
-        local args=("$validate_binary" --csv "$file" --n "$validate_csv_n" --sample "$validate_csv_sample" --seed "$validate_csv_seed" --softening "$softening")
-        if [ "$method" = "bh" ]; then
-            args+=(--theta "$current_param")
-        else
-            args+=(--p "$current_param" --leaf "$current_leaf" --depth "$current_depth" --near-radius "$fmm_near_radius")
-        fi
+file=${1:-"data/scenario2_300000.csv"}
+dt=${2:-"1h"}
+t_end=${3:-"1d"}
+vs=${4:-"1d"}
+theta=${5:-"1.05"}
+method=${6:-${METHOD:-"fmm"}}
+fmm_order=${7:-${FMM_ORDER:-"3"}}
+fmm_leaf=${8:-${FMM_LEAF:-"100"}}
+fmm_depth=${9:-${FMM_DEPTH:-"-1"}}
 
-        local output
-        output=$("${args[@]}" 2>/dev/null) || {
-            echo "na"
-            return
-        }
+softening=${SOFTENING:-"1e-11"}
+fmm_near_radius=${FMM_NEAR_RADIUS:-1}
+validate_csv_enabled=${VALIDATE_CSV:-1}
+validate_csv_n=${VALIDATE_N:-2000}
+validate_csv_sample=${VALIDATE_SAMPLE:-500}
+validate_csv_seed=${VALIDATE_SEED:-42}
 
-        local line
-        if [ "$method" = "bh" ]; then
-            line=$(echo "$output" | grep -m1 "BH : mean |a_bh-a_dir|")
-        else
-            line=$(echo "$output" | grep -m1 "FMM: mean |a_fmm-a_dir|")
-        fi
-        if [ -z "$line" ]; then
-            echo "na"
-            return
-        fi
-        echo "$line" | awk -F'= ' '{print $2}' | awk -F',' '{print $1}'
-    }
+sweep_fmm_leaf=${SWEEP_FMM_LEAF:-1}
+sweep_fmm_depth=${SWEEP_FMM_DEPTH:-1}
+sweep_fmm_grid=${SWEEP_FMM_GRID:-1}
+fmm_leaf_values=(${FMM_LEAF_VALUES:-"100 200 400"})
+fmm_depth_values=(${FMM_DEPTH_VALUES:-"-1 3 4 5"})
+fmm_order_values=(${FMM_ORDER_VALUES:-"3 4 5"})
+
+method=$(echo "$method" | tr '[:upper:]' '[:lower:]')
+
+if [ "$method" = "bh" ]; then
+    accuracy_label="theta"
+    fixed_accuracy="$theta"
+else
+    accuracy_label="order"
+    fixed_accuracy="$fmm_order"
+fi
+
+if [[ "$file" != /* ]]; then
+    file="$PROJECT_ROOT/$file"
+fi
+if [ ! -f "$file" ]; then
+    echo "Error: Input file not found: $file" >&2
+    exit 1
+fi
+
+input_dir="$(dirname "$file")"
+input_filename="$(basename "$file")"
+input_stem="${input_filename%.*}"
+if [[ "$input_stem" == scenario1* ]]; then
+    scenario_base="scenario1"
+elif [[ "$input_stem" == scenario2* ]]; then
+    scenario_base="scenario2"
+else
+    scenario_base="$input_stem"
+fi
+
+sanitized_file=$(basename "$file" .csv | tr -c 'A-Za-z0-9' '_')
+timestamp=$(date +%Y%m%d_%H%M%S)
+if [ "$method" = "bh" ]; then
+    accuracy_tag="theta_${theta}"
+else
+    accuracy_tag="p_${fmm_order}"
+fi
+benchmark_dir="$PROJECT_ROOT/benchmark/${sanitized_file}_dt_${dt}_tend_${t_end}_vs_${vs}_${method}_${accuracy_tag}_2nodes"
+mkdir -p "$benchmark_dir/vs_outputs"
+
+data_bodies_file="$benchmark_dir/data_bodies.dat"
+data_threads_file="$benchmark_dir/data_threads.dat"
+data_nodes_file="$benchmark_dir/data_nodes.dat"
+plot_bodies_file="$benchmark_dir/plot_bodies.png"
+plot_threads_file="$benchmark_dir/plot_threads.png"
 plot_nodes_file="$benchmark_dir/plot_nodes.png"
 
 if [ "$method" = "bh" ]; then
@@ -101,6 +146,36 @@ fi
 body_counts=(1000 10000 50000 100000 200000 300000)
 node_counts=(1 2)
 thread_counts=(2 4 8 12 16 24 28 32)
+
+# Clamp node and thread counts to allocation limits (best-effort).
+max_nodes_allocated=${SLURM_JOB_NUM_NODES:-0}
+if [ -n "$max_nodes_allocated" ] && [ "$max_nodes_allocated" -gt 0 ]; then
+    filtered_nodes=()
+    for n in "${node_counts[@]}"; do
+        if [ "$n" -le "$max_nodes_allocated" ]; then
+            filtered_nodes+=("$n")
+        fi
+    done
+    if [ "${#filtered_nodes[@]}" -gt 0 ]; then
+        node_counts=("${filtered_nodes[@]}")
+    fi
+fi
+
+max_threads_allocated=${SLURM_CPUS_PER_TASK:-0}
+if [ -z "$max_threads_allocated" ] || [ "$max_threads_allocated" -le 0 ]; then
+    max_threads_allocated=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)
+fi
+if [ "$max_threads_allocated" -gt 0 ]; then
+    filtered_threads=()
+    for t in "${thread_counts[@]}"; do
+        if [ "$t" -le "$max_threads_allocated" ]; then
+            filtered_threads+=("$t")
+        fi
+    done
+    if [ "${#filtered_threads[@]}" -gt 0 ]; then
+        thread_counts=("${filtered_threads[@]}")
+    fi
+fi
 if [ "$method" = "bh" ]; then
     accuracy_values=(0.7 0.9 1.05 1.2 1.4 1.5 2.0)
 else
@@ -134,6 +209,11 @@ run_simulation() {
     local nodes=$2
     local threads=$3
     local current_param=$4
+
+    if [ "$IS_CLUSTER" = true ] && [ -n "${SLURM_CPUS_PER_TASK:-}" ] && [ "$threads" -gt "$SLURM_CPUS_PER_TASK" ]; then
+        echo "Warning: Requested threads ($threads) exceed SLURM_CPUS_PER_TASK ($SLURM_CPUS_PER_TASK); capping." >&2
+        threads="$SLURM_CPUS_PER_TASK"
+    fi
 
     export OMP_NUM_THREADS=$threads
 
@@ -235,6 +315,10 @@ compute_accuracy_error() {
 fixed_nodes=2
 fixed_threads=32
 fixed_param="$fixed_accuracy"
+if [ -n "${max_threads_allocated:-}" ] && [ "$max_threads_allocated" -gt 0 ] && [ "$fixed_threads" -gt "$max_threads_allocated" ]; then
+    echo "Warning: fixed_threads=$fixed_threads exceeds per-task allocation ($max_threads_allocated). Clamping." >&2
+    fixed_threads="$max_threads_allocated"
+fi
 if [[ "$file" =~ scenario2_([0-9]+)\.csv ]]; then
     fixed_bodies=${BASH_REMATCH[1]}
 else

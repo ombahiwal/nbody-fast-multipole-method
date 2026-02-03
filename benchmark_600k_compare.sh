@@ -49,6 +49,21 @@ fmm_leaf=${6:-"100"}
 nodes=${7:-"4"}
 threads=${8:-${SLURM_CPUS_PER_TASK:-"8"}}
 
+if [ -n "${SLURM_JOB_NUM_NODES:-}" ] && [ "$SLURM_JOB_NUM_NODES" -gt 0 ] && [ "$nodes" -gt "$SLURM_JOB_NUM_NODES" ]; then
+    echo "Warning: nodes=$nodes exceeds SLURM allocation ($SLURM_JOB_NUM_NODES); clamping." >&2
+    nodes="$SLURM_JOB_NUM_NODES"
+fi
+if [ -n "${SLURM_CPUS_PER_TASK:-}" ] && [ "$SLURM_CPUS_PER_TASK" -gt 0 ] && [ "$threads" -gt "$SLURM_CPUS_PER_TASK" ]; then
+    echo "Warning: threads=$threads exceeds SLURM_CPUS_PER_TASK ($SLURM_CPUS_PER_TASK); clamping." >&2
+    threads="$SLURM_CPUS_PER_TASK"
+fi
+if [ "$nodes" -lt 1 ]; then
+    nodes=1
+fi
+if [ "$threads" -lt 1 ]; then
+    threads=1
+fi
+
 simulate_binary="$PROJECT_ROOT/build/simulate"
 if [ ! -x "$simulate_binary" ]; then
     echo "Error: Simulation binary not found: $simulate_binary" >&2
@@ -66,7 +81,7 @@ log_bh="$out_dir/bh.log"
 run_cmd() {
     local method="$1"
     if [ -n "$SLURM_JOB_ID" ]; then
-        srun --export=ALL --exclusive \
+        OMP_NUM_THREADS="$threads" srun --export=ALL --exclusive \
             --nodes "$nodes" \
             --ntasks "$nodes" \
             --ntasks-per-node 1 \

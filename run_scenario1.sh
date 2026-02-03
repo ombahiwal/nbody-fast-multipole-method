@@ -132,7 +132,7 @@ echo "==========================================================================
 echo "Starting Simulation"
 echo "=============================================================================="
 
-ADAPTIVE_RUNS=(0 1)
+ADAPTIVE_RUNS=(0)
 declare -a RUN_LABELS
 declare -a RUN_ELAPSED
 declare -a RUN_PVD
@@ -148,8 +148,10 @@ for RUN_ADAPTIVE in "${ADAPTIVE_RUNS[@]}"; do
         RUN_SUFFIX="adaptive"
     fi
     VS_DIR="sim_s1_${RUN_SUFFIX}"
+    ADAPTIVE_THETA_FLAG=""
     if [ "$RUN_ADAPTIVE" = "1" ]; then
         ADAPTIVE_FLAG="--fmm-adaptive"
+        ADAPTIVE_THETA_FLAG="--fmm-adaptive-theta ${FMM_ADAPTIVE_THETA:-0.8}"
     fi
 
     # Create output directory for this run
@@ -165,7 +167,7 @@ for RUN_ADAPTIVE in "${ADAPTIVE_RUNS[@]}"; do
         --vs 2d \
         --vs_dir sim_s1 \
         --method fmm --fmm-p ${FMM_ORDER:-3} --fmm-leaf ${FMM_LEAF:-100} \
-        $ADAPTIVE_FLAG --fmm-adaptive-theta ${FMM_ADAPTIVE_THETA:-0.8}
+        $ADAPTIVE_FLAG $ADAPTIVE_THETA_FLAG
 EOF
     echo ""
 
@@ -184,7 +186,7 @@ EOF
         --vs 2d \
         --vs_dir "$VS_DIR" \
         --method fmm --fmm-p ${FMM_ORDER:-3} --fmm-leaf ${FMM_LEAF:-100} \
-        $ADAPTIVE_FLAG --fmm-adaptive-theta ${FMM_ADAPTIVE_THETA:-0.8}
+        $ADAPTIVE_FLAG $ADAPTIVE_THETA_FLAG
     EXIT_CODE=$?
     END_TIME=$(date +%s)
     ELAPSED=$((END_TIME - START_TIME))

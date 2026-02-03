@@ -404,6 +404,14 @@ if [ "$max_nodes_allocated" -gt 0 ]; then
     node_counts=("${filtered_nodes[@]}")
 fi
 
+if [ "${#node_counts[@]}" -eq 0 ]; then
+    if [ "$max_nodes_allocated" -gt 0 ]; then
+        node_counts=("$max_nodes_allocated")
+    else
+        node_counts=(1)
+    fi
+fi
+
 if [ "$max_threads_allocated" -gt 0 ]; then
     filtered_threads=()
     for t in "${thread_counts[@]}"; do
@@ -412,6 +420,14 @@ if [ "$max_threads_allocated" -gt 0 ]; then
         fi
     done
     thread_counts=("${filtered_threads[@]}")
+fi
+
+if [ "${#thread_counts[@]}" -eq 0 ]; then
+    if [ "$max_threads_allocated" -gt 0 ]; then
+        thread_counts=("$max_threads_allocated")
+    else
+        thread_counts=(1)
+    fi
 fi
 
 # Build Directory and Simulation Binary (absolute paths)
