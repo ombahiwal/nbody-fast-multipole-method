@@ -346,7 +346,7 @@ run_eval_once() {
     local start
     local end
     start=$(now_seconds)
-    run_command "$log_file" "${cmd[@]}"
+    run_command "$log_file" "${cmd[@]}" >/dev/null
     end=$(now_seconds)
 
     local eval_sec
@@ -414,7 +414,7 @@ run_sim_once() {
     local start
     local end
     start=$(now_seconds)
-    run_command "$log_file" "${cmd[@]}"
+    run_command "$log_file" "${cmd[@]}" >/dev/null
     end=$(now_seconds)
 
     local total_ms
