@@ -2807,6 +2807,75 @@ private:
         m2l_lists_dirty_ = false;
     }
 
+    template <int Coeffs>
+    void runUniformM2LKernelFixed() {
+        double t0 = logging_enabled ? MPI_Wtime() : 0.0;
+        for (int level = 1; level <= leaf_level_; ++level) {
+            const auto& lists = m2l_lists_[static_cast<size_t>(level)];
+            const auto& tables = m2l_tables_[static_cast<size_t>(level)];
+            #pragma omp parallel for schedule(static)
+            for (size_t idx = 0; idx < lists.size(); ++idx) {
+                const auto& list = lists[idx];
+                double* __restrict__ L = localPtr(list.target_id);
+                for (int offset_id : list.offset_ids) {
+                    const double* __restrict__ T = tables[static_cast<size_t>(offset_id)].data();
+                    int start = list.offset_start[static_cast<size_t>(offset_id)];
+                    int end = list.offset_end[static_cast<size_t>(offset_id)];
+                    for (int p = start; p < end; ++p) {
+                        int src_idx = list.source_ids[static_cast<size_t>(p)];
+                        const double* __restrict__ M = multipolePtr(src_idx);
+                        // Classical GR M2L: fixed-size Cartesian/Taylor translation, no list logic here.
+                        for (int beta_idx = 0; beta_idx < Coeffs; ++beta_idx) {
+                            const double* __restrict__ row = T + static_cast<size_t>(beta_idx) * Coeffs;
+                            double acc = L[beta_idx];
+                            for (int alpha_idx = 0; alpha_idx < Coeffs; ++alpha_idx) {
+                                acc += row[alpha_idx] * M[alpha_idx];
+                            }
+                            L[beta_idx] = acc;
+                        }
+                    }
+                }
+            }
+        }
+        if (logging_enabled) {
+            std::cout << "FMM_UNIFORM_M2L_TIME: " << (MPI_Wtime() - t0) << std::endl;
+        }
+    }
+
+    void runUniformM2LKernelGeneric(int coeffs) {
+        double t0 = logging_enabled ? MPI_Wtime() : 0.0;
+        for (int level = 1; level <= leaf_level_; ++level) {
+            const auto& lists = m2l_lists_[static_cast<size_t>(level)];
+            const auto& tables = m2l_tables_[static_cast<size_t>(level)];
+            #pragma omp parallel for schedule(static)
+            for (size_t idx = 0; idx < lists.size(); ++idx) {
+                const auto& list = lists[idx];
+                double* __restrict__ L = localPtr(list.target_id);
+                for (int offset_id : list.offset_ids) {
+                    const double* __restrict__ T = tables[static_cast<size_t>(offset_id)].data();
+                    int start = list.offset_start[static_cast<size_t>(offset_id)];
+                    int end = list.offset_end[static_cast<size_t>(offset_id)];
+                    for (int p = start; p < end; ++p) {
+                        int src_idx = list.source_ids[static_cast<size_t>(p)];
+                        const double* __restrict__ M = multipolePtr(src_idx);
+                        // Classical GR M2L: fixed-size Cartesian/Taylor translation, no list logic here.
+                        for (int beta_idx = 0; beta_idx < coeffs; ++beta_idx) {
+                            const double* __restrict__ row = T + static_cast<size_t>(beta_idx) * coeffs;
+                            double acc = L[beta_idx];
+                            for (int alpha_idx = 0; alpha_idx < coeffs; ++alpha_idx) {
+                                acc += row[alpha_idx] * M[alpha_idx];
+                            }
+                            L[beta_idx] = acc;
+                        }
+                    }
+                }
+            }
+        }
+        if (logging_enabled) {
+            std::cout << "FMM_UNIFORM_M2L_TIME: " << (MPI_Wtime() - t0) << std::endl;
+        }
+    }
+
     void computeLocals() {
         if (adaptive_) {
             computeLocalsAdaptive();
@@ -2828,52 +2897,44 @@ private:
 
 #ifndef NDEBUG
         m2l_exec_hash_lookups_ = 0;
-        assert(ncoeff == 20 && "Uniform M2L microkernel assumes p=3 (20 coeffs)");
 #endif
-
-        double t0 = logging_enabled ? MPI_Wtime() : 0.0;
-        for (int level = 1; level <= leaf_level_; ++level) {
-            const auto& lists = m2l_lists_[static_cast<size_t>(level)];
-            const auto& tables = m2l_tables_[static_cast<size_t>(level)];
-            #pragma omp parallel for schedule(static)
-            for (size_t idx = 0; idx < lists.size(); ++idx) {
-                const auto& list = lists[idx];
-                double* __restrict__ L = localPtr(list.target_id);
-                for (int offset_id : list.offset_ids) {
-                    const double* __restrict__ T = tables[static_cast<size_t>(offset_id)].data();
-                    int start = list.offset_start[static_cast<size_t>(offset_id)];
-                    int end = list.offset_end[static_cast<size_t>(offset_id)];
-                    for (int p = start; p < end; ++p) {
-                        int src_idx = list.source_ids[static_cast<size_t>(p)];
-                        const double* __restrict__ M = multipolePtr(src_idx);
-                        // Classical GR M2L: fixed-size Cartesian/Taylor translation, no list logic here.
-                        for (int beta_idx = 0; beta_idx < ncoeff; ++beta_idx) {
-                            const double* __restrict__ row = T + static_cast<size_t>(beta_idx) * ncoeff;
-                            double acc = L[beta_idx];
-                            for (int alpha_idx = 0; alpha_idx < ncoeff; ++alpha_idx) {
-                                acc += row[alpha_idx] * M[alpha_idx];
-                            }
-                            L[beta_idx] = acc;
-                        }
-                    }
-                }
+        if (logging_enabled) {
+            static bool warned_uniform_p = false;
+            if (!warned_uniform_p && !(kernel_.p == 3 || kernel_.p == 4 || kernel_.p == 5 || kernel_.p == 6)) {
+                std::cout << "Warning: uniform M2L using generic kernel for p=" << kernel_.p
+                          << " (ncoeff=" << ncoeff << ")" << std::endl;
+                warned_uniform_p = true;
             }
+        }
+        switch (kernel_.p) {
+            case 3:
+                runUniformM2LKernelFixed<20>();
+                break;
+            case 4:
+                runUniformM2LKernelFixed<35>();
+                break;
+            case 5:
+                runUniformM2LKernelFixed<56>();
+                break;
+            case 6:
+                runUniformM2LKernelFixed<84>();
+                break;
+            default:
+                runUniformM2LKernelGeneric(ncoeff);
+                break;
         }
 
 #ifndef NDEBUG
         assert(m2l_exec_hash_lookups_ == 0 && "M2L execution must not use hash lookups");
 #endif
-            if (logging_enabled) {
-                std::cout << "FMM_UNIFORM_M2L_TIME: " << (MPI_Wtime() - t0) << std::endl;
-            }
-        #ifndef NDEBUG
-            if (logging_enabled) {
-                std::cout << "FMM_UNIFORM_M2L_PAIRS: total=" << m2l_total_pairs_
+#ifndef NDEBUG
+        if (logging_enabled) {
+            std::cout << "FMM_UNIFORM_M2L_PAIRS: total=" << m2l_total_pairs_
                       << " min=" << m2l_min_pairs_
                       << " avg=" << m2l_avg_pairs_
                       << " max=" << m2l_max_pairs_ << std::endl;
-            }
-        #endif
+        }
+#endif
 
         for (int level = 0; level < leaf_level_; ++level) {
             #pragma omp parallel for schedule(static)
