@@ -16,6 +16,7 @@ set -o pipefail
 if [[ "$1" == "-h" || "$1" == "--help" ]]; then
     echo "Usage: benchmark_compare_methods.sh [file] [dt] [t_end] [vs] [theta] [fmm_order] [fmm_leaf] [fmm_depth] [fmm_depth_bias]"
     echo "Defaults: file=data/scenario2_300000.csv dt=1h t_end=1d vs=1d theta=1.05 fmm_order=4 fmm_leaf=100 fmm_depth=-1 fmm_depth_bias=0"
+    echo "Env: SKIP_RUN=1 (skip runs; use existing dirs), FORCE_RUN=1 (always re-run)"
     exit 0
 fi
 
@@ -49,6 +50,9 @@ fmm_leaf=${7:-"100"}
 fmm_depth=${8:-"-1"}
 fmm_depth_bias=${9:-${FMM_DEPTH_BIAS:-"0"}}
 
+force_run=${FORCE_RUN:-0}
+skip_run=${SKIP_RUN:-0}
+
 if [[ "$file" != /* ]]; then
     file="$PROJECT_ROOT/$file"
 fi
@@ -65,18 +69,48 @@ if [ ! -x "$simulate_binary" ]; then
     exit 1
 fi
 
-echo "Running Barnes-Hut benchmark..."
-bash "$PROJECT_ROOT/benchmark.sh" "$file" "$dt" "$t_end" "$vs" "$theta" "bh"
-
-echo "Running FMM benchmark (uniform + adaptive)..."
-COMPARE_FMM_MODES=1 FMM_DEPTH_BIAS="$fmm_depth_bias" bash "$PROJECT_ROOT/benchmark.sh" "$file" "$dt" "$t_end" "$vs" "$theta" "fmm" "$fmm_order" "$fmm_leaf" "$fmm_depth"
-
 sanitized_file=$(basename "$file" .csv | tr -c 'A-Za-z0-9' '_')
 bh_dir="$PROJECT_ROOT/benchmark/${sanitized_file}_dt_${dt}_tend_${t_end}_vs_${vs}_bh_theta_${theta}"
 fmm_dir="$PROJECT_ROOT/benchmark/${sanitized_file}_dt_${dt}_tend_${t_end}_vs_${vs}_fmm_p_${fmm_order}"
 
 compare_dir="$PROJECT_ROOT/benchmark/compare_${sanitized_file}_dt_${dt}_tend_${t_end}_vs_${vs}"
 mkdir -p "$compare_dir"
+
+bh_ready=0
+fmm_ready=0
+if [ -f "$bh_dir/data_bodies.dat" ]; then
+    bh_ready=1
+fi
+if [ -f "$fmm_dir/data_bodies_uniform.dat" ] || [ -f "$fmm_dir/data_bodies.dat" ]; then
+    fmm_ready=1
+fi
+
+if [ "$force_run" = "1" ]; then
+    bh_ready=0
+    fmm_ready=0
+fi
+
+if [ "$skip_run" = "1" ]; then
+    if [ "$bh_ready" -ne 1 ] || [ "$fmm_ready" -ne 1 ]; then
+        echo "Error: SKIP_RUN=1 but benchmark outputs not found." >&2
+        echo "Expected BH dir: $bh_dir (data_bodies.dat)" >&2
+        echo "Expected FMM dir: $fmm_dir (data_bodies_uniform.dat or data_bodies.dat)" >&2
+        exit 1
+    fi
+else
+    if [ "$bh_ready" -ne 1 ]; then
+        echo "Running Barnes-Hut benchmark..."
+        ALLOW_BH=1 bash "$PROJECT_ROOT/benchmark.sh" "$file" "$dt" "$t_end" "$vs" "$theta" "bh"
+    else
+        echo "Using existing BH benchmark: $bh_dir"
+    fi
+    if [ "$fmm_ready" -ne 1 ]; then
+        echo "Running FMM benchmark (uniform + adaptive)..."
+        COMPARE_FMM_MODES=1 FMM_DEPTH_BIAS="$fmm_depth_bias" bash "$PROJECT_ROOT/benchmark.sh" "$file" "$dt" "$t_end" "$vs" "$theta" "fmm" "$fmm_order" "$fmm_leaf" "$fmm_depth"
+    else
+        echo "Using existing FMM benchmark: $fmm_dir"
+    fi
+fi
 
 python3 "$PROJECT_ROOT/benchmark/plot_compare_methods.py" \
     --bh "$bh_dir" \

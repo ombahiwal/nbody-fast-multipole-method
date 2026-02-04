@@ -117,9 +117,10 @@ weak_scale_enabled=${WEAK_SCALE:-1}
 # Bodies per thread for weak scaling (per MPI rank thread count).
 weak_bodies_per_thread=${WEAK_BODIES_PER_THREAD:-"2500"}
 
+allow_bh=${ALLOW_BH:-0}
 method=$(echo "$method" | tr '[:upper:]' '[:lower:]')
-if [ "$method" != "fmm" ]; then
-    echo "Warning: benchmark.sh now supports only FMM (uniform/adaptive). Overriding method '$method' -> 'fmm'." >&2
+if [ "$method" != "fmm" ] && [ "$allow_bh" != "1" ]; then
+    echo "Warning: benchmark.sh defaults to FMM-only. Overriding method '$method' -> 'fmm'." >&2
     method="fmm"
 fi
 
@@ -169,8 +170,13 @@ guard_depth() {
     fi
 }
 
-accuracy_label="order"
-fixed_accuracy="$fmm_order"
+if [ "$method" = "bh" ]; then
+    accuracy_label="theta"
+    fixed_accuracy="$theta"
+else
+    accuracy_label="order"
+    fixed_accuracy="$fmm_order"
+fi
 
 # Convert relative paths to absolute
 if [[ "$file" != /* ]]; then
@@ -241,7 +247,11 @@ plot_threads_adaptive_file="$benchmark_dir/plot_threads_fmm_adaptive.png"
 plot_nodes_uniform_file="$benchmark_dir/plot_nodes_fmm_uniform.png"
 plot_nodes_adaptive_file="$benchmark_dir/plot_nodes_fmm_adaptive.png"
 
-data_accuracy_file="$benchmark_dir/data_order.dat"
+if [ "$method" = "bh" ]; then
+    data_accuracy_file="$benchmark_dir/data_theta.dat"
+else
+    data_accuracy_file="$benchmark_dir/data_order.dat"
+fi
 plot_theta_file="$benchmark_dir/plot_theta.png"
 reference_state_file="$benchmark_dir/${scenario_base}_${accuracy_label}_reference.csv"
 
@@ -280,7 +290,11 @@ echo "nodes,threads,simulation_time,speedup,efficiency" > "$data_threads_csv"
 echo "threads nodes simulation_time speedup efficiency" > "$data_nodes_file"
 echo "threads,nodes,simulation_time,speedup,efficiency" > "$data_nodes_csv"
 echo "nodes threads bodies simulation_time" > "$data_weak_file"
-echo "order runtime mean_rel_err energy_drift relative_energy_error" > "$data_accuracy_file"
+if [ "$method" = "bh" ]; then
+    echo "theta runtime mean_rel_err energy_drift relative_energy_error" > "$data_accuracy_file"
+else
+    echo "order runtime mean_rel_err energy_drift relative_energy_error" > "$data_accuracy_file"
+fi
 
 if [ "$method" = "fmm" ] && [ "$compare_fmm_modes" != "0" ]; then
     echo "order runtime mean_rel_err energy_drift relative_energy_error" > "$data_accuracy_uniform_file"
@@ -316,7 +330,11 @@ body_counts=(10000 50000 100000 200000 300000)
 node_counts=(1 2 3 4)
 # Sweep threads up to 32 (clamped by allocation).
 thread_counts=(1 2 4 6 8 10 12 16 20 24 28 32)
-accuracy_values=(2 3 4 5 6 7)
+if [ "$method" = "bh" ]; then
+    accuracy_values=(0.1 0.5 0.7 0.9 1.05 1.2 1.4 1.5 2.0)
+else
+    accuracy_values=(2 3 4 5 6 7)
+fi
 
 # Optional overrides for smaller/local runs:
 #   BODY_COUNTS="1000 5000"
@@ -444,19 +462,23 @@ run_simulation() {
     export OMP_NUM_THREADS=$threads
 
     local algo_args=""
-    local current_leaf="$fmm_leaf"
-    local current_depth="$fmm_depth"
-    if [ "$adaptive_flag" != "0" ]; then
-        current_leaf="$fmm_leaf_adaptive"
-        current_depth="$fmm_depth_adaptive"
-    fi
-    if [ "$fmm_leaf_auto" != "0" ] && [ "$adaptive_flag" = "0" ]; then
-        current_leaf="$(choose_leaf_for_n "$bodies")"
-    fi
-    guard_depth "$current_depth"
-    algo_args="--method fmm --fmm-p $current_param --fmm-leaf $current_leaf --fmm-depth $current_depth --fmm-depth-bias $fmm_depth_bias --fmm-near-radius $fmm_near_radius --fmm-theta $fmm_theta"
-    if [ "$adaptive_flag" != "0" ]; then
-        algo_args="$algo_args --fmm-adaptive --fmm-adaptive-theta $adaptive_theta_override"
+    if [ "$method" = "bh" ]; then
+        algo_args="--method bh --theta $current_param"
+    else
+        local current_leaf="$fmm_leaf"
+        local current_depth="$fmm_depth"
+        if [ "$adaptive_flag" != "0" ]; then
+            current_leaf="$fmm_leaf_adaptive"
+            current_depth="$fmm_depth_adaptive"
+        fi
+        if [ "$fmm_leaf_auto" != "0" ] && [ "$adaptive_flag" = "0" ]; then
+            current_leaf="$(choose_leaf_for_n "$bodies")"
+        fi
+        guard_depth "$current_depth"
+        algo_args="--method fmm --fmm-p $current_param --fmm-leaf $current_leaf --fmm-depth $current_depth --fmm-depth-bias $fmm_depth_bias --fmm-near-radius $fmm_near_radius --fmm-theta $fmm_theta"
+        if [ "$adaptive_flag" != "0" ]; then
+            algo_args="$algo_args --fmm-adaptive --fmm-adaptive-theta $adaptive_theta_override"
+        fi
     fi
 
     # Run the simulation and capture output
@@ -562,9 +584,13 @@ compute_accuracy_error() {
     fi
 
     local args=("$validate_binary" --csv "$file" --n "$validate_csv_n" --sample "$validate_csv_sample" --seed "$validate_csv_seed" --softening "$softening")
-    args+=(--p "$current_param" --leaf "$current_leaf" --depth "$current_depth" --near-radius "$fmm_near_radius")
-    if [ "$adaptive_flag" != "0" ]; then
-        args+=(--adaptive --adaptive-theta "$adaptive_theta_override" --adaptive-task-depth "$fmm_adaptive_task_depth")
+    if [ "$method" = "bh" ]; then
+        args+=(--theta "$current_param")
+    else
+        args+=(--p "$current_param" --leaf "$current_leaf" --depth "$current_depth" --near-radius "$fmm_near_radius")
+        if [ "$adaptive_flag" != "0" ]; then
+            args+=(--adaptive --adaptive-theta "$adaptive_theta_override" --adaptive-task-depth "$fmm_adaptive_task_depth")
+        fi
     fi
 
     local output
@@ -574,7 +600,11 @@ compute_accuracy_error() {
     }
 
     local line
-    line=$(echo "$output" | grep -m1 "FMM: mean |a_fmm-a_dir|")
+    if [ "$method" = "bh" ]; then
+        line=$(echo "$output" | grep -m1 "BH : mean |a_bh-a_dir|")
+    else
+        line=$(echo "$output" | grep -m1 "FMM: mean |a_fmm-a_dir|")
+    fi
     if [ -z "$line" ]; then
         echo "na"
         return
