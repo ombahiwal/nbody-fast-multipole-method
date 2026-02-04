@@ -68,8 +68,8 @@ fi
 echo "Running Barnes-Hut benchmark..."
 bash "$PROJECT_ROOT/benchmark.sh" "$file" "$dt" "$t_end" "$vs" "$theta" "bh"
 
-echo "Running FMM benchmark..."
-FMM_DEPTH_BIAS="$fmm_depth_bias" bash "$PROJECT_ROOT/benchmark.sh" "$file" "$dt" "$t_end" "$vs" "$theta" "fmm" "$fmm_order" "$fmm_leaf" "$fmm_depth"
+echo "Running FMM benchmark (uniform + adaptive)..."
+COMPARE_FMM_MODES=1 FMM_DEPTH_BIAS="$fmm_depth_bias" bash "$PROJECT_ROOT/benchmark.sh" "$file" "$dt" "$t_end" "$vs" "$theta" "fmm" "$fmm_order" "$fmm_leaf" "$fmm_depth"
 
 sanitized_file=$(basename "$file" .csv | tr -c 'A-Za-z0-9' '_')
 bh_dir="$PROJECT_ROOT/benchmark/${sanitized_file}_dt_${dt}_tend_${t_end}_vs_${vs}_bh_theta_${theta}"

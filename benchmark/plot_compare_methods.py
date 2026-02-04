@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
 Compare Barnes-Hut vs FMM benchmark outputs and plot overlayed runtimes.
+If the FMM directory contains uniform/adaptive split files, plot three curves.
 
 Usage:
     python3 benchmark/plot_compare_methods.py --bh <bh_dir> --fmm <fmm_dir> [--out <output_png>]
@@ -89,22 +90,28 @@ def load_accuracy_xy(benchmark_dir: Path, prefer_order: bool) -> Optional[Tuple[
 def plot_overlay(
     ax: plt.Axes,
     bh_xy: Optional[Tuple[np.ndarray, np.ndarray]],
-    fmm_xy: Optional[Tuple[np.ndarray, np.ndarray]],
+    fmm_uniform_xy: Optional[Tuple[np.ndarray, np.ndarray]],
+    fmm_adaptive_xy: Optional[Tuple[np.ndarray, np.ndarray]],
     bh_label: str,
-    fmm_label: str,
+    fmm_uniform_label: str,
+    fmm_adaptive_label: Optional[str],
     xlabel: str,
     ylabel: str,
     title: str,
     xscale: Optional[str] = None,
     yscale: Optional[str] = None,
 ) -> None:
-    if bh_xy is None and fmm_xy is None:
+    if bh_xy is None and fmm_uniform_xy is None and fmm_adaptive_xy is None:
         annotate_missing(ax, "No data")
         return
     if bh_xy is not None:
         ax.plot(bh_xy[0], bh_xy[1], "o-", linewidth=2.2, color="#1f77b4", label=bh_label)
-    if fmm_xy is not None:
-        ax.plot(fmm_xy[0], fmm_xy[1], "s--", linewidth=2.2, color="#d62728", label=fmm_label)
+    if fmm_uniform_xy is not None:
+        ax.plot(fmm_uniform_xy[0], fmm_uniform_xy[1], "s--", linewidth=2.2, color="#d62728",
+                label=fmm_uniform_label)
+    if fmm_adaptive_xy is not None:
+        ax.plot(fmm_adaptive_xy[0], fmm_adaptive_xy[1], "D-.", linewidth=2.2, color="#2ca02c",
+                label=fmm_adaptive_label or "FMM adaptive")
     ax.set_xlabel(xlabel)
     ax.set_ylabel(ylabel)
     ax.set_title(title, fontweight="bold")
@@ -119,9 +126,11 @@ def plot_overlay(
 def save_single_plot(
     out_path: Path,
     bh_xy: Optional[Tuple[np.ndarray, np.ndarray]],
-    fmm_xy: Optional[Tuple[np.ndarray, np.ndarray]],
+    fmm_uniform_xy: Optional[Tuple[np.ndarray, np.ndarray]],
+    fmm_adaptive_xy: Optional[Tuple[np.ndarray, np.ndarray]],
     bh_label: str,
-    fmm_label: str,
+    fmm_uniform_label: str,
+    fmm_adaptive_label: Optional[str],
     xlabel: str,
     ylabel: str,
     title: str,
@@ -132,9 +141,11 @@ def save_single_plot(
     plot_overlay(
         ax,
         bh_xy,
-        fmm_xy,
+        fmm_uniform_xy,
+        fmm_adaptive_xy,
         bh_label,
-        fmm_label,
+        fmm_uniform_label,
+        fmm_adaptive_label,
         xlabel=xlabel,
         ylabel=ylabel,
         title=title,
@@ -184,30 +195,51 @@ def main() -> int:
     bh_meta = load_meta(bh_dir)
     fmm_meta = load_meta(fmm_dir)
     bh_label = format_label(bh_meta, "BH")
-    fmm_label = format_label(fmm_meta, "FMM")
+
+    fmm_order = fmm_meta.get("fmm_order")
+    fmm_theta = fmm_meta.get("fmm_adaptive_theta")
+    fmm_uniform_label = f"FMM uniform (p={fmm_order})" if fmm_order is not None else "FMM uniform"
+    if fmm_order is not None and fmm_theta is not None:
+        fmm_adaptive_label = f"FMM adaptive (p={fmm_order}, theta={fmm_theta})"
+    else:
+        fmm_adaptive_label = "FMM adaptive"
 
     bh_bodies = extract_xy(load_table(bh_dir / "data_bodies.dat"), 0, 3)
-    fmm_bodies = extract_xy(load_table(fmm_dir / "data_bodies.dat"), 0, 3)
+    fmm_bodies_uniform = extract_xy(load_table(fmm_dir / "data_bodies_uniform.dat"), 0, 3)
+    fmm_bodies_adaptive = extract_xy(load_table(fmm_dir / "data_bodies_adaptive.dat"), 0, 3)
+    if fmm_bodies_uniform is None and fmm_bodies_adaptive is None:
+        fmm_bodies_uniform = extract_xy(load_table(fmm_dir / "data_bodies.dat"), 0, 3)
 
     bh_threads = extract_xy(load_table(bh_dir / "data_threads.dat"), 1, 2)
-    fmm_threads = extract_xy(load_table(fmm_dir / "data_threads.dat"), 1, 2)
+    fmm_threads_uniform = extract_xy(load_table(fmm_dir / "data_threads_uniform.dat"), 1, 2)
+    fmm_threads_adaptive = extract_xy(load_table(fmm_dir / "data_threads_adaptive.dat"), 1, 2)
+    if fmm_threads_uniform is None and fmm_threads_adaptive is None:
+        fmm_threads_uniform = extract_xy(load_table(fmm_dir / "data_threads.dat"), 1, 2)
 
     bh_nodes = extract_xy(load_table(bh_dir / "data_nodes.dat"), 1, 2)
-    fmm_nodes = extract_xy(load_table(fmm_dir / "data_nodes.dat"), 1, 2)
+    fmm_nodes_uniform = extract_xy(load_table(fmm_dir / "data_nodes_uniform.dat"), 1, 2)
+    fmm_nodes_adaptive = extract_xy(load_table(fmm_dir / "data_nodes_adaptive.dat"), 1, 2)
+    if fmm_nodes_uniform is None and fmm_nodes_adaptive is None:
+        fmm_nodes_uniform = extract_xy(load_table(fmm_dir / "data_nodes.dat"), 1, 2)
 
     bh_prefer_order = str(bh_meta.get("method", "")).lower() == "fmm" or str(bh_meta.get("accuracy_label", "")).lower() == "order"
     fmm_prefer_order = str(fmm_meta.get("method", "")).lower() == "fmm" or str(fmm_meta.get("accuracy_label", "")).lower() == "order"
     bh_acc = load_accuracy_xy(bh_dir, bh_prefer_order)
-    fmm_acc = load_accuracy_xy(fmm_dir, fmm_prefer_order)
+    fmm_acc_uniform = extract_xy(load_table(fmm_dir / "data_order_uniform.dat"), 0, 1)
+    fmm_acc_adaptive = extract_xy(load_table(fmm_dir / "data_order_adaptive.dat"), 0, 1)
+    if fmm_acc_uniform is None and fmm_acc_adaptive is None:
+        fmm_acc_uniform = load_accuracy_xy(fmm_dir, fmm_prefer_order)
 
     fig, axes = plt.subplots(2, 2, figsize=(14, 10), dpi=150)
 
     plot_overlay(
         axes[0, 0],
         bh_bodies,
-        fmm_bodies,
+        fmm_bodies_uniform,
+        fmm_bodies_adaptive,
         bh_label,
-        fmm_label,
+        fmm_uniform_label,
+        fmm_adaptive_label,
         xlabel="Bodies",
         ylabel="Simulation time [s]",
         title="Runtime vs Bodies",
@@ -218,9 +250,11 @@ def main() -> int:
     plot_overlay(
         axes[0, 1],
         bh_threads,
-        fmm_threads,
+        fmm_threads_uniform,
+        fmm_threads_adaptive,
         bh_label,
-        fmm_label,
+        fmm_uniform_label,
+        fmm_adaptive_label,
         xlabel="OpenMP threads",
         ylabel="Simulation time [s]",
         title="Runtime vs Threads",
@@ -229,9 +263,11 @@ def main() -> int:
     plot_overlay(
         axes[1, 0],
         bh_nodes,
-        fmm_nodes,
+        fmm_nodes_uniform,
+        fmm_nodes_adaptive,
         bh_label,
-        fmm_label,
+        fmm_uniform_label,
+        fmm_adaptive_label,
         xlabel="MPI nodes",
         ylabel="Simulation time [s]",
         title="Runtime vs Nodes",
@@ -240,9 +276,11 @@ def main() -> int:
     plot_overlay(
         axes[1, 1],
         bh_acc,
-        fmm_acc,
+        fmm_acc_uniform,
+        fmm_acc_adaptive,
         bh_label,
-        fmm_label,
+        fmm_uniform_label,
+        fmm_adaptive_label,
         xlabel="Accuracy parameter (theta or p)",
         ylabel="Simulation time [s]",
         title="Runtime vs Accuracy Parameter",
@@ -257,9 +295,11 @@ def main() -> int:
         save_single_plot(
             out_dir / "compare_bodies.png",
             bh_bodies,
-            fmm_bodies,
+            fmm_bodies_uniform,
+            fmm_bodies_adaptive,
             bh_label,
-            fmm_label,
+            fmm_uniform_label,
+            fmm_adaptive_label,
             xlabel="Bodies",
             ylabel="Simulation time [s]",
             title="Runtime vs Bodies",
@@ -269,9 +309,11 @@ def main() -> int:
         save_single_plot(
             out_dir / "compare_threads.png",
             bh_threads,
-            fmm_threads,
+            fmm_threads_uniform,
+            fmm_threads_adaptive,
             bh_label,
-            fmm_label,
+            fmm_uniform_label,
+            fmm_adaptive_label,
             xlabel="OpenMP threads",
             ylabel="Simulation time [s]",
             title="Runtime vs Threads",
@@ -279,9 +321,11 @@ def main() -> int:
         save_single_plot(
             out_dir / "compare_nodes.png",
             bh_nodes,
-            fmm_nodes,
+            fmm_nodes_uniform,
+            fmm_nodes_adaptive,
             bh_label,
-            fmm_label,
+            fmm_uniform_label,
+            fmm_adaptive_label,
             xlabel="MPI nodes",
             ylabel="Simulation time [s]",
             title="Runtime vs Nodes",
@@ -289,9 +333,11 @@ def main() -> int:
         save_single_plot(
             out_dir / "compare_accuracy.png",
             bh_acc,
-            fmm_acc,
+            fmm_acc_uniform,
+            fmm_acc_adaptive,
             bh_label,
-            fmm_label,
+            fmm_uniform_label,
+            fmm_adaptive_label,
             xlabel="Accuracy parameter (theta or p)",
             ylabel="Simulation time [s]",
             title="Runtime vs Accuracy Parameter",

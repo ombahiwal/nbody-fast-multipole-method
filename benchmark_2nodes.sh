@@ -54,7 +54,7 @@ sweep_fmm_depth=${SWEEP_FMM_DEPTH:-1}
 sweep_fmm_grid=${SWEEP_FMM_GRID:-1}
 fmm_leaf_values=(${FMM_LEAF_VALUES:-"100 200 400"})
 fmm_depth_values=(${FMM_DEPTH_VALUES:-"-1 3 4 5"})
-fmm_order_values=(${FMM_ORDER_VALUES:-"3 4 5"})
+fmm_order_values=(${FMM_ORDER_VALUES:-"3 4 5 6"})
 
 method=$(echo "$method" | tr '[:upper:]' '[:lower:]')
 
