@@ -1,3 +1,7 @@
+/**
+ * @file barnes_hut.cpp
+ * @brief Barnes-Hut treecode implementation.
+ */
 #include "barnes_hut.h"
 #include "octree_pool.h"
 #include <cmath>
@@ -43,17 +47,7 @@ void computeAccelerations(const std::vector<double>& masses,
 
 
 
-/**
- * @brief Computes forces on a body using the Barnes-Hut algorithm.
- *
- * @param mass         Mass of the body.
- * @param position     Position of the body.
- * @param acceleration Acceleration to be updated.
- * @param node         Pointer to the current octree node.
- * @param G            Gravitational constant.
- * @param theta        Barnes-Hut opening angle parameter.
- * @param softening    Softening parameter to prevent singularities.
- */
+// Computes forces on a body using the Barnes-Hut algorithm.
 void computeForceOnBody(double mass, const Position& position, Acceleration& acceleration,
                            OctreeNode* node, double G, double theta, double softening) {
     if (node == nullptr) {
@@ -113,13 +107,7 @@ void computeForceOnBody(double mass, const Position& position, Acceleration& acc
 }
 
 
-/**
- * @brief Builds the octree from the list of bodies.
- *
- * @param masses    Vector of masses.
- * @param positions Vector of positions.
- * @param root      Reference to the root node pointer (will be created).
- */
+// Builds the octree from the list of bodies.
 void buildOctree(const std::vector<double>& masses, const std::vector<Position>& positions, OctreeNode*& root, OctreeNodePool* pool) {
     if (positions.empty()) {
         if (root != nullptr) {
@@ -188,27 +176,7 @@ void buildOctree(const std::vector<double>& masses, const std::vector<Position>&
     }
 }
 
-/**
- * @brief Computes the global kinetic and potential energies of the N-body system.
- *
- * This function calculates the kinetic and potential energies by aggregating
- * contributions from all MPI processes. It uses OpenMP for parallel computation
- * within each process and MPI_Allreduce to sum the local energies globally.
- *
- * @param masses               Vector of masses for all bodies.
- * @param positions            Vector of positions for all bodies.
- * @param local_velocities     Vector of velocities for bodies assigned to this process.
- * @param G                    Gravitational constant.
- * @param rank                 MPI process rank.
- * @param size                 Total number of MPI processes.
- * @param displs               Displacements for each process's data segment.
- * @param sendcounts           Number of elements each process handles.
- * @param local_n              Number of bodies handled by this process.
- * @param kinetic_energy       Reference to store the computed global kinetic energy.
- * @param potential_energy     Reference to store the computed global potential energy.
- * @param total_energy         Reference to store the sum of kinetic and potential energies.
- * @param virial_equilibrium   Reference to store the virial equilibrium ratio.
- */
+// Computes the global kinetic and potential energies of the N-body system.
 void computeGlobalEnergiesParallel(const std::vector<double>& masses,
                                    const std::vector<Position>& positions,
                                    const std::vector<Velocity>& local_velocities,

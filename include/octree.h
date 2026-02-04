@@ -1,3 +1,7 @@
+/**
+ * @file octree.h
+ * @brief Octree node definition for Barnes-Hut baseline.
+ */
 #ifndef OCTREE_H
 #define OCTREE_H
 
@@ -59,6 +63,7 @@ public:
      * @brief Determines the octant for a body relative to this node.
      *
      * @param position Position of the body
+     * @param bodyIndex Optional body index used for deterministic tie-breaking
      * @return Octant index (0-7)
      */
     int getOctant(const Position& position, int bodyIndex = -1) const;

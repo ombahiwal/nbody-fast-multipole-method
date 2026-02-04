@@ -1,3 +1,7 @@
+/**
+ * @file io.h
+ * @brief Input/output helpers for datasets and visualization.
+ */
 #ifndef IO_H
 #define IO_H
 

@@ -1,3 +1,7 @@
+/**
+ * @file logger.h
+ * @brief Simple logging utilities.
+ */
 #ifndef LOGGER_H
 #define LOGGER_H
 

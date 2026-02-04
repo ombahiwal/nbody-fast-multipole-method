@@ -1,3 +1,7 @@
+/**
+ * @file fmm.cpp
+ * @brief Uniform and adaptive FMM implementation.
+ */
 #include "fmm.h"
 
 #include <algorithm>

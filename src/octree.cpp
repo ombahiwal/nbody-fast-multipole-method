@@ -1,3 +1,7 @@
+/**
+ * @file octree.cpp
+ * @brief Barnes-Hut octree construction.
+ */
 #include "octree.h"
 #include "octree_pool.h"
 #include <iostream>
@@ -51,13 +55,7 @@ OctreeNode::~OctreeNode() {
     }
 }
 
-/**
- * @brief Inserts a body into the octree node.
- *
- * @param newBodyIndex Index of the body to insert
- * @param masses       Vector of masses
- * @param positions    Vector of positions
- */
+// Inserts a body into the octree node.
 void OctreeNode::insertBody(int newBodyIndex, const std::vector<double>& masses, const std::vector<Position>& positions, OctreeNodePool* pool) {
     const Position& newBodyPos = positions[newBodyIndex];
     double newBodyMass = masses[newBodyIndex];
@@ -116,12 +114,7 @@ void OctreeNode::insertBody(int newBodyIndex, const std::vector<double>& masses,
     }
 }
 
-/**
- * @brief Determines the octant for a body relative to this node.
- *
- * @param position Position of the body
- * @return Octant index (0-7)
- */
+// Determines the octant for a body relative to this node.
 int OctreeNode::getOctant(const Position& position, int bodyIndex) const {
     auto axisDecision = [&](double coord, double center, int axisBit) {
         double rel = coord - center;

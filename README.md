@@ -1,6 +1,6 @@
-# Phase 1 Submission
+# Phase 2 Submission
 
-[![Pipeline Status](https://gitlab-sim.informatik.uni-stuttgart.de/bahiwaor/implementation/badges/main/pipeline.svg)](https://gitlab-sim.informatik.uni-stuttgart.de/bahiwaor/implementation/-/commits/main)
+[![Pipeline Status](https://gitlab-sim.informatik.uni-stuttgart.de/bahiwaor/phase-two/badges/main/pipeline.svg)](https://gitlab-sim.informatik.uni-stuttgart.de/bahiwaor/phase-two/-/commits/main)
 
 **Omkar Bahiwal 3632501**
 
@@ -40,6 +40,17 @@ cmake --build build-release -j 8
 ```
 
 **Note:** coverage flags are only enabled when `-DENABLE_COVERAGE=ON`. Release builds are coverage‑free by default.
+
+### API documentation (Doxygen)
+
+```bash
+# Generate API docs (requires doxygen)
+doxygen Doxyfile
+# or via CMake:
+cmake --build build --target doxygen
+```
+
+Docs are written to `docs/doxygen/html/index.html`.
 
 ### Validation & regression (uniform GR FMM)
 

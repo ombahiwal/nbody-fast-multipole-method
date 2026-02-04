@@ -1,3 +1,7 @@
+/**
+ * @file barnes_hut.h
+ * @brief Barnes-Hut treecode interface.
+ */
 #ifndef BARNES_HUT_H
 #define BARNES_HUT_H
 
@@ -18,6 +22,7 @@
  * @param softening            Softening parameter to prevent singularities.
  * @param octree_root          Reference to octree root pointer.
  *                             Rebuilt every timestep for correctness.
+ * @param pool                 Optional octree node pool (reuses allocations).
  */
 void computeAccelerations(const std::vector<double>& masses,
                           const std::vector<Position>& positions,
@@ -50,6 +55,7 @@ void computeForceOnBody(double mass, const Position& position, Acceleration& acc
  * @param masses     Vector of masses of the bodies.
  * @param positions  Vector of positions of the bodies.
  * @param root       Reference to the pointer of the root node (will be created).
+ * @param pool       Optional octree node pool (reuses allocations).
  */
 void buildOctree(const std::vector<double>& masses, const std::vector<Position>& positions, OctreeNode*& root, OctreeNodePool* pool = nullptr);
 
@@ -73,6 +79,9 @@ void buildOctree(const std::vector<double>& masses, const std::vector<Position>&
  * @param potential_energy     Reference to store the computed global potential energy.
  * @param total_energy         Reference to store the sum of kinetic and potential energies.
  * @param virial_equilibrium   Reference to store the virial equilibrium ratio.
+ * @param octree_root          Optional Barnes-Hut octree (uses O(N log N) potential if provided).
+ * @param theta                Barnes-Hut opening angle parameter.
+ * @param softening            Softening parameter to prevent singularities.
  */
 void computeGlobalEnergiesParallel(const std::vector<double>& masses,
                                    const std::vector<Position>& positions,

@@ -1,3 +1,7 @@
+/**
+ * @file kepler_to_cartesian.h
+ * @brief Orbital element conversion helpers.
+ */
 #ifndef KEPLER_TO_CARTESIAN_H
 #define KEPLER_TO_CARTESIAN_H
 #include <string>

@@ -1,3 +1,7 @@
+/**
+ * @file integration.h
+ * @brief Time integration utilities.
+ */
 #ifndef INTEGRATION_H
 #define INTEGRATION_H
 

@@ -1,3 +1,7 @@
+/**
+ * @file integration.cpp
+ * @brief Time integration implementation (leapfrog).
+ */
 #include "integration.h"
 #include <omp.h>
 

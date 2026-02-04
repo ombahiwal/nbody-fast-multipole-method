@@ -1,3 +1,7 @@
+/**
+ * @file morton.h
+ * @brief Morton (Z-order) encoding helpers.
+ */
 #ifndef MORTON_H
 #define MORTON_H
 

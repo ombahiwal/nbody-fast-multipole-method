@@ -1,0 +1,28 @@
+var searchData=
+[
+  ['barnes_5fhut_2ecpp_0',['barnes_hut.cpp',['../barnes__hut_8cpp.html',1,'']]],
+  ['barnes_5fhut_2eh_1',['barnes_hut.h',['../barnes__hut_8h.html',1,'']]],
+  ['benchmarking_2',['Uniform FMM Benchmarking',['../md_docs_2_b_e_n_c_h_m_a_r_k_i_n_g.html',1,'']]],
+  ['benchmarking_20cluster_20ready_3',['7. Uniform FMM Benchmarking (cluster ready)',['../index.html#autotoc_md21',1,'']]],
+  ['benchmarking_2emd_4',['BENCHMARKING.md',['../_b_e_n_c_h_m_a_r_k_i_n_g_8md.html',1,'']]],
+  ['benchmarks_5',['6. Benchmarks',['../index.html#autotoc_md19',1,'']]],
+  ['beta_6',['beta',['../structfmm__detail_1_1_translation_term.html#a9caf6e5978ee3603970915dcac6805c0',1,'fmm_detail::TranslationTerm']]],
+  ['bh_20adaptive_7',['N=300k evaluation timing (uniform / BH / adaptive)',['../index.html#autotoc_md6',1,'']]],
+  ['bh_20adaptive_20true_8',['Comparisons (BH + adaptive=true)',['../index.html#autotoc_md5',1,'']]],
+  ['binom_9',['binom',['../structfmm__detail_1_1_kernel.html#afb6852a96c84dc010d91ff2a02deaf64',1,'fmm_detail::Kernel']]],
+  ['body_10',['Body',['../struct_body.html',1,'']]],
+  ['body_2eh_11',['body.h',['../body_8h.html',1,'']]],
+  ['bodyindex_12',['bodyIndex',['../class_octree_node.html#a5d495fb18ee01b5f7c9b7d1113739fb4',1,'OctreeNode']]],
+  ['build_20and_20test_13',['1. Build and Test',['../index.html#autotoc_md2',1,'']]],
+  ['buildalphafactorials_14',['buildAlphaFactorials',['../structfmm__detail_1_1_kernel.html#ad49bf4e3c08ac9472fd690600b17effb',1,'fmm_detail::Kernel']]],
+  ['buildbinom_15',['buildBinom',['../namespacefmm__detail.html#ac4a51a2874bdd3c1c604959190c2a58a',1,'fmm_detail']]],
+  ['buildfmmbroadcastdata_16',['buildFmmBroadcastData',['../fmm_8h.html#acf57dfcc48cbd245a5c16eccd03bf42e',1,'buildFmmBroadcastData(const std::vector&lt; double &gt; &amp;masses, const std::vector&lt; Position &gt; &amp;positions, const FmmParameters &amp;params, FmmBroadcastData &amp;out):&#160;fmm.cpp'],['../fmm_8cpp.html#acf57dfcc48cbd245a5c16eccd03bf42e',1,'buildFmmBroadcastData(const std::vector&lt; double &gt; &amp;masses, const std::vector&lt; Position &gt; &amp;positions, const FmmParameters &amp;params, FmmBroadcastData &amp;out):&#160;fmm.cpp']]],
+  ['buildfmmtreedistributed_17',['buildFmmTreeDistributed',['../fmm_8h.html#a299bf565f8e537b7c7013e5a5222149f',1,'buildFmmTreeDistributed(const std::vector&lt; double &gt; &amp;masses, const std::vector&lt; Position &gt; &amp;positions, size_t local_count, const FmmParameters &amp;params):&#160;fmm.cpp'],['../fmm_8cpp.html#a299bf565f8e537b7c7013e5a5222149f',1,'buildFmmTreeDistributed(const std::vector&lt; double &gt; &amp;masses, const std::vector&lt; Position &gt; &amp;positions, size_t local_count, const FmmParameters &amp;params):&#160;fmm.cpp']]],
+  ['buildgammafactorials_18',['buildGammaFactorials',['../structfmm__detail_1_1_kernel.html#aefafe41fb3f17187f4d15000be0b201d',1,'fmm_detail::Kernel']]],
+  ['buildindexmap_19',['buildIndexMap',['../namespacefmm__detail.html#a3e794987bd2784d3af4fad47388bde21',1,'fmm_detail']]],
+  ['buildm2lterms_20',['buildM2LTerms',['../structfmm__detail_1_1_kernel.html#a5fab6ba51dc83aeed92fcb97e2ee0ad9',1,'fmm_detail::Kernel']]],
+  ['buildmultiindices_21',['buildMultiIndices',['../namespacefmm__detail.html#a224261f8b38ca04afc53d309cbc572d8',1,'fmm_detail']]],
+  ['buildoctree_22',['buildOctree',['../barnes__hut_8h.html#a85d2798287481a5928dcfcf03585091e',1,'buildOctree(const std::vector&lt; double &gt; &amp;masses, const std::vector&lt; Position &gt; &amp;positions, OctreeNode *&amp;root, OctreeNodePool *pool=nullptr):&#160;barnes_hut.cpp'],['../barnes__hut_8cpp.html#a2b415f9c9c35c4bd47a174e46d3dcd82',1,'buildOctree(const std::vector&lt; double &gt; &amp;masses, const std::vector&lt; Position &gt; &amp;positions, OctreeNode *&amp;root, OctreeNodePool *pool):&#160;barnes_hut.cpp']]],
+  ['builds_20validation_20performance_23',['Debug/Release builds (validation + performance)',['../index.html#autotoc_md3',1,'']]],
+  ['buildtranslateterms_24',['buildTranslateTerms',['../structfmm__detail_1_1_kernel.html#a0cb8e4dc60bb5d9c12da5d70b40b620e',1,'fmm_detail::Kernel']]]
+];

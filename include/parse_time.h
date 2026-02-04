@@ -1,3 +1,7 @@
+/**
+ * @file parse_time.h
+ * @brief Parse user-friendly time strings (e.g. 1h, 2d).
+ */
 #ifndef PARSE_TIME_H
 #define PARSE_TIME_H
 

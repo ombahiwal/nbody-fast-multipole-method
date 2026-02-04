@@ -99,3 +99,16 @@ if(WITH_TESTS)
     enable_testing()
     add_subdirectory(tests)
 endif()
+
+# Optional Doxygen documentation target.
+find_package(Doxygen)
+if(DOXYGEN_FOUND)
+    add_custom_target(doxygen
+        COMMAND ${DOXYGEN_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/Doxyfile
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+        COMMENT "Generating API documentation with Doxygen"
+        VERBATIM
+    )
+else()
+    message(STATUS "Doxygen not found. Documentation target disabled.")
+endif()

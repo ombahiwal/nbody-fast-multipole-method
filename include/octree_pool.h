@@ -1,3 +1,7 @@
+/**
+ * @file octree_pool.h
+ * @brief Memory pool for Barnes-Hut octree nodes.
+ */
 #ifndef OCTREE_POOL_H
 #define OCTREE_POOL_H
 
@@ -76,4 +80,3 @@ private:
 };
 
 #endif // OCTREE_POOL_H
-

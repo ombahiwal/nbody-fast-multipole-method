@@ -1,3 +1,7 @@
+/**
+ * @file body.h
+ * @brief Basic particle state types.
+ */
 #ifndef BODY_H
 #define BODY_H
 

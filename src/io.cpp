@@ -1,3 +1,7 @@
+/**
+ * @file io.cpp
+ * @brief Dataset and visualization I/O implementation.
+ */
 #include "io.h"
 #include <fstream>
 #include <sstream>

@@ -1,3 +1,7 @@
+/**
+ * @file fmm.h
+ * @brief Public API for the Fast Multipole Method (FMM) solver.
+ */
 #ifndef FMM_H
 #define FMM_H
 
@@ -5,9 +9,12 @@
 #include <cstddef>
 #include "body.h"
 
-// Configuration for FMM tree construction and evaluation.
-// Units must match the input positions (softening in same units).
-// Note: some fields apply only to uniform (non-adaptive) or adaptive modes.
+/**
+ * @brief Configuration for FMM tree construction and evaluation.
+ *
+ * Units must match the input positions (softening in same units).
+ * Note: some fields apply only to uniform (non-adaptive) or adaptive modes.
+ */
 struct FmmParameters {
     int order = 4;              // Expansion order (p)
     int max_leaf_bodies = 100;  // Maximum bodies per leaf
@@ -28,6 +35,7 @@ struct FmmParameters {
     int dense_level = -1;         // Densify nodes up to this level (-1 = none)
 };
 
+/// @brief Summary statistics for adaptive MAC list construction.
 struct FmmAdaptiveListStats {
     int leaf_count = 0;
     int node_count = 0;
@@ -40,6 +48,7 @@ struct FmmAdaptiveListStats {
     long long x_count = 0;
 };
 
+/// @brief Packed data for broadcast-based FMM evaluation in MPI mode.
 struct FmmBroadcastData {
     int order = 0;
     int leaf_level = 0;
@@ -57,8 +66,10 @@ struct FmmBroadcastData {
     std::vector<int> particles;          // flattened particle indices
 };
 
+/// @brief Opaque FMM tree handle used for repeated evaluations.
 class FmmTree;
 
+/// @brief Compute accelerations using FMM (builds or reuses tree).
 void computeAccelerationsFMM(const std::vector<double>& masses,
                              const std::vector<Position>& positions,
                              const std::vector<double>& local_masses,
@@ -68,6 +79,7 @@ void computeAccelerationsFMM(const std::vector<double>& masses,
                              FmmTree*& tree,
                              const FmmParameters& params);
 
+/// @brief Compute potentials using a previously built FMM tree.
 void computePotentialsFMM(const std::vector<Position>& local_positions,
                           std::vector<double>& local_potentials,
                           const FmmTree* tree);
