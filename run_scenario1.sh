@@ -115,8 +115,9 @@ echo "  t_end:          12y"
 echo "  vs:             2d"
 echo "  vs_dir:         sim_s1"
 echo "  method:         fmm"
-echo "  fmm_p:          ${FMM_ORDER:-3}"
+echo "  fmm_p:          ${FMM_ORDER:-4}"
 echo "  fmm_leaf:       ${FMM_LEAF:-100}"
+echo "  fmm_depth_bias: ${FMM_DEPTH_BIAS:-0}"
 echo "  fmm_adapt_theta:${FMM_ADAPTIVE_THETA:-0.8}"
 echo ""
 
@@ -197,7 +198,7 @@ for RUN_ADAPTIVE in "${ADAPTIVE_RUNS[@]}"; do
         --t_end 12y \
         --vs 2d \
         --vs_dir $VS_DIR \
-        --method fmm --fmm-p ${FMM_ORDER:-3} --fmm-leaf ${FMM_LEAF:-100} \
+        --method fmm --fmm-p ${FMM_ORDER:-4} --fmm-leaf ${FMM_LEAF:-100} --fmm-depth-bias ${FMM_DEPTH_BIAS:-0} \
         $ADAPTIVE_FLAG $ADAPTIVE_THETA_FLAG
 EOF
     echo ""
@@ -216,7 +217,7 @@ EOF
         --t_end 12y \
         --vs 2d \
         --vs_dir "$VS_DIR" \
-        --method fmm --fmm-p ${FMM_ORDER:-3} --fmm-leaf ${FMM_LEAF:-100} \
+        --method fmm --fmm-p ${FMM_ORDER:-4} --fmm-leaf ${FMM_LEAF:-100} --fmm-depth-bias ${FMM_DEPTH_BIAS:-0} \
         $ADAPTIVE_FLAG $ADAPTIVE_THETA_FLAG
     EXIT_CODE=$?
     END_TIME=$(date +%s)

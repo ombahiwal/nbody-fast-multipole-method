@@ -15,7 +15,8 @@ set -o pipefail
 
 if [[ "$1" == "-h" || "$1" == "--help" ]]; then
     echo "Usage: benchmark_600k_compare.sh [dt] [t_end] [vs] [theta] [fmm_order] [fmm_leaf] [nodes] [threads]"
-    echo "Defaults: dt=1h t_end=1h vs=1h theta=1.05 fmm_order=3 fmm_leaf=100 nodes=4 threads=\$SLURM_CPUS_PER_TASK or 8"
+    echo "Defaults: dt=1h t_end=1h vs=1h theta=1.05 fmm_order=4 fmm_leaf=100 nodes=4 threads=\$SLURM_CPUS_PER_TASK or 8"
+    echo "Optional env: FMM_DEPTH_BIAS (default 0)"
     exit 0
 fi
 
@@ -44,10 +45,11 @@ dt=${1:-"1h"}
 t_end=${2:-"1h"}
 vs=${3:-"1h"}
 theta=${4:-"1.05"}
-fmm_order=${5:-"3"}
+fmm_order=${5:-"4"}
 fmm_leaf=${6:-"100"}
 nodes=${7:-"4"}
 threads=${8:-${SLURM_CPUS_PER_TASK:-"8"}}
+fmm_depth_bias=${FMM_DEPTH_BIAS:-0}
 
 if [ -n "${SLURM_JOB_NUM_NODES:-}" ] && [ "$SLURM_JOB_NUM_NODES" -gt 0 ] && [ "$nodes" -gt "$SLURM_JOB_NUM_NODES" ]; then
     echo "Warning: nodes=$nodes exceeds SLURM allocation ($SLURM_JOB_NUM_NODES); clamping." >&2
@@ -97,8 +99,8 @@ run_cmd() {
     fi
 }
 
-echo "Running FMM (p=$fmm_order, leaf=$fmm_leaf)..."
-run_cmd fmm --fmm-p "$fmm_order" --fmm-leaf "$fmm_leaf" >"$log_fmm" 2>&1
+echo "Running FMM (p=$fmm_order, leaf=$fmm_leaf, depth_bias=$fmm_depth_bias)..."
+run_cmd fmm --fmm-p "$fmm_order" --fmm-leaf "$fmm_leaf" --fmm-depth-bias "$fmm_depth_bias" >"$log_fmm" 2>&1
 
 echo "Running BH (theta=$theta)..."
 run_cmd bh --theta "$theta" >"$log_bh" 2>&1

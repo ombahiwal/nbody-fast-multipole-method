@@ -27,6 +27,7 @@ set -x
 #
 # Usage:
 #   sbatch benchmark.sh [input_file] [dt] [t_end] [vs] [theta] [method] [fmm_order] [fmm_leaf] [fmm_depth]
+#   Additional overrides via env: FMM_DEPTH_BIAS=<int>
 #   or set METHOD/FMM_ORDER/FMM_LEAF/FMM_DEPTH environment variables
 #
 # Defaults:
@@ -80,11 +81,12 @@ t_end=${3:-"1d"}
 vs=${4:-"1d"}
 theta=${5:-"1.05"}
 method=${6:-${METHOD:-"all"}}
-fmm_order=${7:-${FMM_ORDER:-"3"}}
+fmm_order=${7:-${FMM_ORDER:-"4"}}
 fmm_leaf=${8:-${FMM_LEAF:-"100"}}
 fmm_depth=${9:-${FMM_DEPTH:-"-1"}}
 fmm_adaptive_default=${FMM_ADAPTIVE:-0}
 fmm_theta=${FMM_THETA:-"0.5"}
+fmm_depth_bias=${FMM_DEPTH_BIAS:-"0"}
 fmm_adaptive_theta=${FMM_ADAPTIVE_THETA:-"0.8"}
 fmm_adaptive_task_depth=${FMM_ADAPTIVE_TASK_DEPTH:-"-1"}
 fmm_leaf_adaptive=${FMM_LEAF_ADAPTIVE:-"200"}
@@ -496,7 +498,7 @@ run_simulation() {
             current_leaf="$(choose_leaf_for_n "$bodies")"
         fi
         guard_depth "$current_depth"
-        algo_args="--method fmm --fmm-p $current_param --fmm-leaf $current_leaf --fmm-depth $current_depth --fmm-theta $fmm_theta"
+        algo_args="--method fmm --fmm-p $current_param --fmm-leaf $current_leaf --fmm-depth $current_depth --fmm-depth-bias $fmm_depth_bias --fmm-theta $fmm_theta"
         if [ "$adaptive_flag" != "0" ]; then
             algo_args="$algo_args --fmm-adaptive --fmm-adaptive-theta $adaptive_theta_override"
         fi
@@ -669,6 +671,7 @@ cat > "$benchmark_dir/benchmark_meta.json" <<EOF
   "fmm_leaf_adaptive": $fmm_leaf_adaptive,
   "fmm_depth": $fmm_depth,
   "fmm_depth_adaptive": "$fmm_depth_adaptive",
+  "fmm_depth_bias": $fmm_depth_bias,
   "fmm_theta": $fmm_theta,
   "fmm_adaptive_theta": $fmm_adaptive_theta,
   "fmm_adaptive_default": $fmm_adaptive_default

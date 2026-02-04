@@ -344,7 +344,7 @@ int main(int argc, char* argv[]) {
     std::string vs_dir = "sim";   // output directory for visualization data
     std::string filename;         // input filename
     std::string method = "fmm";   // force algorithm: fmm or bh
-    int fmm_order = 3;            // FMM expansion order
+    int fmm_order = 4;            // FMM expansion order
     int fmm_leaf = 100;           // FMM max bodies per leaf
     int fmm_depth = -1;           // FMM fixed depth override (-1 = auto)
     double fmm_theta = 0.5;       // FMM well-separation parameter (s / d < theta)
@@ -376,7 +376,7 @@ int main(int argc, char* argv[]) {
             ("o,vs_dir", "output directory", cxxopts::value<std::string>()->default_value("sim"))
             ("method", "force algorithm: fmm or bh", cxxopts::value<std::string>()->default_value("fmm"))
             ("theta", "barnes-hut parameter (bh only)", cxxopts::value<double>()->default_value("0.5"))
-            ("fmm-p", "fmm expansion order", cxxopts::value<int>()->default_value("3"))
+            ("fmm-p", "fmm expansion order", cxxopts::value<int>()->default_value("4"))
             ("fmm-leaf", "fmm max bodies per leaf", cxxopts::value<int>()->default_value("100"))
             ("fmm-depth", "fmm fixed depth override (-1 = auto)", cxxopts::value<int>()->default_value("-1"))
             ("fmm-theta", "fmm well-separation parameter", cxxopts::value<double>()->default_value("0.5"))

@@ -268,6 +268,8 @@ Notes:
 - Cartesian Taylor coefficients are used for multipole/local expansions (multipoles are factorial‑scaled by `1/alpha!`); kernel series are precomputed per level for M2L using offsets `d = target − source`.
 - Softening (ε = 1e‑11 AU) is applied in both FMM and direct kernels for consistency.
 - Adaptive mode builds U/V/W/X lists from a MAC-based dual-tree traversal (`--fmm-adaptive-theta`), then applies M2L on V/W/X and direct P2P on U.
+- Uniform M2L uses a table-driven microkernel with specialized kernels for `p ∈ {3,4,5,6}` (generic fallback otherwise).
+- **Experimental:** `--fmm-uniform-mac` keeps the uniform tree but uses MAC-built U/V/W/X lists for testing. This deviates from classical GR lists and is not the default path.
 - Distributed/broadcast FMM still expects a uniform tree (adaptive is local-only).
 
 ### Expected numerical differences

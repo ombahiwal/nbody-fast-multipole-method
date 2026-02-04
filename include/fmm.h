@@ -9,7 +9,7 @@
 // Units must match the input positions (softening in same units).
 // Note: some fields apply only to uniform (non-adaptive) or adaptive modes.
 struct FmmParameters {
-    int order = 3;              // Expansion order (p)
+    int order = 4;              // Expansion order (p)
     int max_leaf_bodies = 100;  // Maximum bodies per leaf
     int max_depth = -1;         // Fixed depth override (>=0). -1 = auto uniform depth.
     bool adaptive = false;       // Enable adaptive octree refinement.

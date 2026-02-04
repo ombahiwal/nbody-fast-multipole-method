@@ -37,9 +37,10 @@ t_end=${3:-"1d"}
 vs=${4:-"1d"}
 theta=${5:-"1.05"}
 method=${6:-${METHOD:-"fmm"}}
-fmm_order=${7:-${FMM_ORDER:-"3"}}
+fmm_order=${7:-${FMM_ORDER:-"4"}}
 fmm_leaf=${8:-${FMM_LEAF:-"100"}}
 fmm_depth=${9:-${FMM_DEPTH:-"-1"}}
+fmm_depth_bias=${FMM_DEPTH_BIAS:-"0"}
 
 softening=${SOFTENING:-"1e-11"}
 fmm_near_radius=${FMM_NEAR_RADIUS:-1}
@@ -221,7 +222,7 @@ run_simulation() {
     if [ "$method" = "bh" ]; then
         algo_args="--method bh --theta $current_param"
     else
-        algo_args="--method fmm --fmm-p $current_param --fmm-leaf $fmm_leaf --fmm-depth $fmm_depth"
+        algo_args="--method fmm --fmm-p $current_param --fmm-leaf $fmm_leaf --fmm-depth $fmm_depth --fmm-depth-bias $fmm_depth_bias"
     fi
 
     local exit_code=0
