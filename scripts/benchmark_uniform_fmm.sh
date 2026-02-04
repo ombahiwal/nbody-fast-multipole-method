@@ -61,6 +61,7 @@ P_VALUES_DEFAULT="3"
 LEAF_VALUES_DEFAULT="64 100 128 256"
 NEAR_VALUES_DEFAULT="1"
 SOFT_VALUES_DEFAULT="1e-11"
+DEPTH_BIAS_VALUES_DEFAULT="0"
 
 WARMUP=${WARMUP:-1}
 REPS=${REPS:-3}
@@ -216,7 +217,7 @@ EOF
 CSV_FILE="$OUTDIR/results.csv"
 
 cat > "$CSV_FILE" <<EOF
-timestamp,git_hash,study,mode,tuning_param,launcher,nodes,ranks_per_node,threads,total_cores,n,steps,seed,p,leaf,depth,near_radius,softening,eval_ms_median,eval_ms_min,eval_ms_max,eval_ms_std,sim_ms_median,sim_ms_min,sim_ms_max,sim_ms_std,m2l_ms_median
+timestamp,git_hash,study,mode,tuning_param,launcher,nodes,ranks_per_node,threads,total_cores,n,steps,seed,p,leaf,depth,depth_bias,near_radius,softening,eval_ms_median,eval_ms_min,eval_ms_max,eval_ms_std,sim_ms_median,sim_ms_min,sim_ms_max,sim_ms_std,m2l_ms_median
 EOF
 
 # Parse lists
@@ -229,6 +230,7 @@ LEAF_VALUES=(${FMM_LEAF_VALUES:-$LEAF_VALUES_DEFAULT})
 NEAR_VALUES=(${FMM_NEAR_VALUES:-$NEAR_VALUES_DEFAULT})
 SOFT_VALUES=(${FMM_SOFT_VALUES:-$SOFT_VALUES_DEFAULT})
 DEPTH=${FMM_DEPTH:-$DEPTH_DEFAULT}
+DEPTH_BIAS_VALUES=(${FMM_DEPTH_BIAS_VALUES:-$DEPTH_BIAS_VALUES_DEFAULT})
 
 # Core count (best effort)
 cores_per_node=0
@@ -319,11 +321,12 @@ run_eval_once() {
     local p="$5"
     local leaf="$6"
     local depth="$7"
-    local soft="$8"
-    local rep_label="$9"
+    local depth_bias="$8"
+    local soft="$9"
+    local rep_label="${10}"
 
     local total_cores=$((nodes * rpn * threads))
-    local log_file="$OUTDIR/logs/eval_${rep_label}_n${n}_p${p}_leaf${leaf}_d${depth}_r${rpn}_t${threads}_n${nodes}.log"
+    local log_file="$OUTDIR/logs/eval_${rep_label}_n${n}_p${p}_leaf${leaf}_d${depth}_bias${depth_bias}_r${rpn}_t${threads}_n${nodes}.log"
 
     local launcher_cmd
     launcher_cmd=$(build_launcher_cmd "$nodes" "$rpn" "$threads")
@@ -336,7 +339,8 @@ run_eval_once() {
     fi
     cmd+=("$SIM_EXE" --file "$FILE" --dt "$DT_STR" --t_end "$eval_t_end" --vs "$eval_t_end" \
           --vs_dir "$OUTDIR/tmp" --method fmm --fmm-p "$p" --fmm-leaf "$leaf" \
-          --fmm-depth "$depth" --softening "$soft" --bodies "$n" --benchmark --log)
+          --fmm-depth "$depth" --fmm-depth-bias "$depth_bias" --softening "$soft" \
+          --bodies "$n" --benchmark --log)
 
     if [ "$DRY_RUN" -eq 1 ]; then
         echo "0,"
@@ -388,11 +392,12 @@ run_sim_once() {
     local p="$5"
     local leaf="$6"
     local depth="$7"
-    local soft="$8"
-    local steps="$9"
-    local rep_label="${10}"
+    local depth_bias="$8"
+    local soft="$9"
+    local steps="${10}"
+    local rep_label="${11}"
 
-    local log_file="$OUTDIR/logs/sim_${rep_label}_n${n}_p${p}_leaf${leaf}_d${depth}_r${rpn}_t${threads}_n${nodes}.log"
+    local log_file="$OUTDIR/logs/sim_${rep_label}_n${n}_p${p}_leaf${leaf}_d${depth}_bias${depth_bias}_r${rpn}_t${threads}_n${nodes}.log"
 
     local launcher_cmd
     launcher_cmd=$(build_launcher_cmd "$nodes" "$rpn" "$threads")
@@ -404,7 +409,8 @@ run_sim_once() {
     fi
     cmd+=("$SIM_EXE" --file "$FILE" --dt "$DT_STR" --t_end "$t_end" --vs "$VS_STR" \
           --vs_dir "$OUTDIR/tmp" --method fmm --fmm-p "$p" --fmm-leaf "$leaf" \
-          --fmm-depth "$depth" --softening "$soft" --bodies "$n" --benchmark)
+          --fmm-depth "$depth" --fmm-depth-bias "$depth_bias" --softening "$soft" \
+          --bodies "$n" --benchmark)
 
     if [ "$DRY_RUN" -eq 1 ]; then
         echo "0"
@@ -454,8 +460,9 @@ run_config() {
     local p="$9"
     local leaf="${10}"
     local depth="${11}"
-    local near="${12}"
-    local soft="${13}"
+    local depth_bias="${12}"
+    local near="${13}"
+    local soft="${14}"
 
     check_oversubscription "$rpn" "$threads"
 
@@ -464,13 +471,13 @@ run_config() {
     local sim_values=()
 
     for ((w=1; w<=WARMUP; w++)); do
-        run_eval_once "$nodes" "$rpn" "$threads" "$n" "$p" "$leaf" "$depth" "$soft" "warmup${w}" >/dev/null || true
-        run_sim_once "$nodes" "$rpn" "$threads" "$n" "$p" "$leaf" "$depth" "$soft" "$steps" "warmup${w}" >/dev/null || true
+        run_eval_once "$nodes" "$rpn" "$threads" "$n" "$p" "$leaf" "$depth" "$depth_bias" "$soft" "warmup${w}" >/dev/null || true
+        run_sim_once "$nodes" "$rpn" "$threads" "$n" "$p" "$leaf" "$depth" "$depth_bias" "$soft" "$steps" "warmup${w}" >/dev/null || true
     done
 
     for ((r=1; r<=REPS; r++)); do
         local eval_out
-        eval_out=$(run_eval_once "$nodes" "$rpn" "$threads" "$n" "$p" "$leaf" "$depth" "$soft" "rep${r}")
+        eval_out=$(run_eval_once "$nodes" "$rpn" "$threads" "$n" "$p" "$leaf" "$depth" "$depth_bias" "$soft" "rep${r}")
         local eval_ms
         local m2l_ms
         eval_ms=$(echo "$eval_out" | awk -F',' '{print $1}')
@@ -481,7 +488,7 @@ run_config() {
         fi
 
         local sim_ms
-        sim_ms=$(run_sim_once "$nodes" "$rpn" "$threads" "$n" "$p" "$leaf" "$depth" "$soft" "$steps" "rep${r}")
+        sim_ms=$(run_sim_once "$nodes" "$rpn" "$threads" "$n" "$p" "$leaf" "$depth" "$depth_bias" "$soft" "$steps" "rep${r}")
         sim_values+=("$sim_ms")
     done
 
@@ -506,7 +513,7 @@ run_config() {
     timestamp=$(date +%Y-%m-%dT%H:%M:%S)
 
     cat >> "$CSV_FILE" <<EOF
-$timestamp,$GIT_HASH,$study,$mode,$tuning_param,$LAUNCHER,$nodes,$rpn,$threads,$total_cores,$n,$steps,$SEED,$p,$leaf,$depth,$near,$soft,$eval_median,$eval_min,$eval_max,$eval_std,$sim_median,$sim_min,$sim_max,$sim_std,$m2l_median
+$timestamp,$GIT_HASH,$study,$mode,$tuning_param,$LAUNCHER,$nodes,$rpn,$threads,$total_cores,$n,$steps,$SEED,$p,$leaf,$depth,$depth_bias,$near,$soft,$eval_median,$eval_min,$eval_max,$eval_std,$sim_median,$sim_min,$sim_max,$sim_std,$m2l_median
 EOF
 }
 
@@ -522,7 +529,8 @@ if [ "$DO_STRONG" -eq 1 ]; then
             for threads in "${THREADS_LIST[@]}"; do
                 n="$BASE_N"
                 run_config "scaling" "strong" "" "$nodes" "$rpn" "$threads" "$n" "$STEPS" \
-                           "${P_VALUES[0]}" "${LEAF_VALUES[0]}" "$DEPTH" "${NEAR_VALUES[0]}" "${SOFT_VALUES[0]}"
+                           "${P_VALUES[0]}" "${LEAF_VALUES[0]}" "$DEPTH" "${DEPTH_BIAS_VALUES[0]}" \
+                           "${NEAR_VALUES[0]}" "${SOFT_VALUES[0]}"
             done
         done
     done
@@ -535,7 +543,8 @@ if [ "$DO_WEAK" -eq 1 ]; then
                 total_cores=$((nodes * rpn * threads))
                 n=$((BASE_N * total_cores / base_total_cores))
                 run_config "scaling" "weak" "" "$nodes" "$rpn" "$threads" "$n" "$STEPS" \
-                           "${P_VALUES[0]}" "${LEAF_VALUES[0]}" "$DEPTH" "${NEAR_VALUES[0]}" "${SOFT_VALUES[0]}"
+                           "${P_VALUES[0]}" "${LEAF_VALUES[0]}" "$DEPTH" "${DEPTH_BIAS_VALUES[0]}" \
+                           "${NEAR_VALUES[0]}" "${SOFT_VALUES[0]}"
             done
         done
     done
@@ -548,17 +557,26 @@ BASE_THREADS=${THREADS_LIST[0]}
 
 for leaf in "${LEAF_VALUES[@]}"; do
     run_config "tuning" "tuning" "leaf" "$BASE_NODES" "$BASE_RPN" "$BASE_THREADS" "$BASE_N" "$STEPS" \
-               "${P_VALUES[0]}" "$leaf" "$DEPTH" "${NEAR_VALUES[0]}" "${SOFT_VALUES[0]}"
+               "${P_VALUES[0]}" "$leaf" "$DEPTH" "${DEPTH_BIAS_VALUES[0]}" "${NEAR_VALUES[0]}" "${SOFT_VALUES[0]}"
 done
+
+if [ "${#DEPTH_BIAS_VALUES[@]}" -gt 1 ]; then
+    for depth_bias in "${DEPTH_BIAS_VALUES[@]}"; do
+        for leaf in "${LEAF_VALUES[@]}"; do
+            run_config "tuning" "tuning" "leaf_bias" "$BASE_NODES" "$BASE_RPN" "$BASE_THREADS" "$BASE_N" "$STEPS" \
+                       "${P_VALUES[0]}" "$leaf" "$DEPTH" "$depth_bias" "${NEAR_VALUES[0]}" "${SOFT_VALUES[0]}"
+        done
+    done
+fi
 
 for p in "${P_VALUES[@]}"; do
     run_config "tuning" "tuning" "p" "$BASE_NODES" "$BASE_RPN" "$BASE_THREADS" "$BASE_N" "$STEPS" \
-               "$p" "${LEAF_VALUES[0]}" "$DEPTH" "${NEAR_VALUES[0]}" "${SOFT_VALUES[0]}"
+               "$p" "${LEAF_VALUES[0]}" "$DEPTH" "${DEPTH_BIAS_VALUES[0]}" "${NEAR_VALUES[0]}" "${SOFT_VALUES[0]}"
 done
 
 for soft in "${SOFT_VALUES[@]}"; do
     run_config "tuning" "tuning" "softening" "$BASE_NODES" "$BASE_RPN" "$BASE_THREADS" "$BASE_N" "$STEPS" \
-               "${P_VALUES[0]}" "${LEAF_VALUES[0]}" "$DEPTH" "${NEAR_VALUES[0]}" "$soft"
+               "${P_VALUES[0]}" "${LEAF_VALUES[0]}" "$DEPTH" "${DEPTH_BIAS_VALUES[0]}" "${NEAR_VALUES[0]}" "$soft"
 done
 
 # Near-field radius not supported by simulate; skip with message.

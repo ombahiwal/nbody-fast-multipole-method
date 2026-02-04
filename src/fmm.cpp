@@ -515,18 +515,31 @@ public:
         assignParticles();
         leaf_nodes_.assign(level_nodes_[leaf_level_].begin(), level_nodes_[leaf_level_].end());
         if (!leaf_neighbors_ready_ || leaf_nodes_dirty_) {
-            buildLeafNeighbors();
+            if (params_.uniform_mac_lists) {
+                buildAdaptiveInteractionLists();
+            } else {
+                buildLeafNeighbors();
+            }
         }
         computeMultipoles();
         if (m2l_coeffs_.empty()) {
             buildM2LCoeffs();
         }
-        computeLocals();
+        if (params_.uniform_mac_lists) {
+            computeLocalsAdaptive();
+        } else {
+            computeLocals();
+        }
         return true;
     }
 
     void recomputeLocals() {
         if (adaptive_) {
+            buildAdaptiveInteractionLists();
+            computeLocalsAdaptive();
+            return;
+        }
+        if (params_.uniform_mac_lists) {
             buildAdaptiveInteractionLists();
             computeLocalsAdaptive();
             return;
@@ -1055,6 +1068,9 @@ private:
                params_.adaptive_max_depth == params.adaptive_max_depth &&
                params_.theta == params.theta &&
                params_.softening == params.softening &&
+               params_.near_field_radius == params.near_field_radius &&
+               params_.uniform_depth_bias == params.uniform_depth_bias &&
+               params_.uniform_mac_lists == params.uniform_mac_lists &&
                params_.use_fixed_root == params.use_fixed_root &&
                params_.root_size == params.root_size &&
                params_.root_min.x == params.root_min.x &&
@@ -1214,20 +1230,16 @@ private:
             }
             assignParticles();
             leaf_nodes_.assign(level_nodes_[leaf_level_].begin(), level_nodes_[leaf_level_].end());
-            buildLeafNeighbors();
         }
         computeMultipoles();
-        if (adaptive_) {
+        if (adaptive_ || params_.uniform_mac_lists) {
             buildAdaptiveInteractionLists();
-            buildM2LCoeffs();
-            if (!defer_locals) {
-                computeLocals();
-            }
         } else {
-            buildM2LCoeffs();
-            if (!defer_locals) {
-                computeLocals();
-            }
+            buildLeafNeighbors();
+        }
+        buildM2LCoeffs();
+        if (!defer_locals) {
+            computeLocals();
         }
     }
 
@@ -1317,6 +1329,10 @@ private:
                               << leaf_level_ << "), max leaf occupancy "
                               << max_count << " > " << max_leaf
                               << ". O(N) bound may be violated." << std::endl;
+                }
+                if (params_.uniform_depth_bias > 0) {
+                    int target_level = leaf_level_ + params_.uniform_depth_bias;
+                    leaf_level_ = std::min(target_level, kMaxHardDepth);
                 }
             }
         } else {
@@ -2827,11 +2843,12 @@ private:
                         // Classical GR M2L: fixed-size Cartesian/Taylor translation, no list logic here.
                         for (int beta_idx = 0; beta_idx < Coeffs; ++beta_idx) {
                             const double* __restrict__ row = T + static_cast<size_t>(beta_idx) * Coeffs;
-                            double acc = L[beta_idx];
+                            long double acc = static_cast<long double>(L[beta_idx]);
                             for (int alpha_idx = 0; alpha_idx < Coeffs; ++alpha_idx) {
-                                acc += row[alpha_idx] * M[alpha_idx];
+                                acc += static_cast<long double>(row[alpha_idx]) *
+                                       static_cast<long double>(M[alpha_idx]);
                             }
-                            L[beta_idx] = acc;
+                            L[beta_idx] = static_cast<double>(acc);
                         }
                     }
                 }
@@ -2861,11 +2878,12 @@ private:
                         // Classical GR M2L: fixed-size Cartesian/Taylor translation, no list logic here.
                         for (int beta_idx = 0; beta_idx < coeffs; ++beta_idx) {
                             const double* __restrict__ row = T + static_cast<size_t>(beta_idx) * coeffs;
-                            double acc = L[beta_idx];
+                            long double acc = static_cast<long double>(L[beta_idx]);
                             for (int alpha_idx = 0; alpha_idx < coeffs; ++alpha_idx) {
-                                acc += row[alpha_idx] * M[alpha_idx];
+                                acc += static_cast<long double>(row[alpha_idx]) *
+                                       static_cast<long double>(M[alpha_idx]);
                             }
-                            L[beta_idx] = acc;
+                            L[beta_idx] = static_cast<double>(acc);
                         }
                     }
                 }
@@ -2877,7 +2895,7 @@ private:
     }
 
     void computeLocals() {
-        if (adaptive_) {
+        if (adaptive_ || params_.uniform_mac_lists) {
             computeLocalsAdaptive();
             return;
         }
@@ -2950,12 +2968,15 @@ private:
                     const auto& shift_powers = child_shift_powers_l2l_[level][child_offset];
 
                     for (int alpha_idx = 0; alpha_idx < ncoeff; ++alpha_idx) {
-                        double src = localPtr(node_idx)[alpha_idx];
+                        long double src = static_cast<long double>(localPtr(node_idx)[alpha_idx]);
                         if (src == 0.0) {
                             continue;
                         }
                         for (const auto& term : kernel_.translate_terms[alpha_idx]) {
-                            localPtr(child_idx)[term.beta] += term.coeff * shift_powers[term.diff] * src;
+                            long double acc = static_cast<long double>(localPtr(child_idx)[term.beta]);
+                            acc += static_cast<long double>(term.coeff) *
+                                   static_cast<long double>(shift_powers[term.diff]) * src;
+                            localPtr(child_idx)[term.beta] = static_cast<double>(acc);
                         }
                     }
                 }
@@ -3094,12 +3115,14 @@ private:
 
                     const auto& coeffs = *coeffs_ptr;
                     for (int beta_idx = 0; beta_idx < ncoeff; ++beta_idx) {
-                        double sum = 0.0;
+                        long double sum = 0.0L;
                         for (const auto& term : kernel_.m2l_terms[beta_idx]) {
-                            double moment = multipolePtr(src_idx)[term.alpha] + remoteMultipolePtr(src_idx)[term.alpha];
-                            sum += term.coeff * moment * coeffs[term.gamma];
+                            long double moment = static_cast<long double>(multipolePtr(src_idx)[term.alpha]) +
+                                                 static_cast<long double>(remoteMultipolePtr(src_idx)[term.alpha]);
+                            sum += static_cast<long double>(term.coeff) * moment *
+                                   static_cast<long double>(coeffs[term.gamma]);
                         }
-                        localPtr(static_cast<int>(idx))[beta_idx] += sum;
+                        localPtr(static_cast<int>(idx))[beta_idx] += static_cast<double>(sum);
                     }
                 };
 
@@ -3129,12 +3152,15 @@ private:
                     const auto& shift_powers = child_shift_powers_l2l_[level][child_offset];
 
                     for (int alpha_idx = 0; alpha_idx < ncoeff; ++alpha_idx) {
-                        double src = localPtr(node_idx)[alpha_idx];
+                        long double src = static_cast<long double>(localPtr(node_idx)[alpha_idx]);
                         if (src == 0.0) {
                             continue;
                         }
                         for (const auto& term : kernel_.translate_terms[alpha_idx]) {
-                            localPtr(child_idx)[term.beta] += term.coeff * shift_powers[term.diff] * src;
+                            long double acc = static_cast<long double>(localPtr(child_idx)[term.beta]);
+                            acc += static_cast<long double>(term.coeff) *
+                                   static_cast<long double>(shift_powers[term.diff]) * src;
+                            localPtr(child_idx)[term.beta] = static_cast<double>(acc);
                         }
                     }
                 }

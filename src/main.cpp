@@ -349,6 +349,8 @@ int main(int argc, char* argv[]) {
     int fmm_depth = -1;           // FMM fixed depth override (-1 = auto)
     double fmm_theta = 0.5;       // FMM well-separation parameter (s / d < theta)
     int fmm_near_radius = 1;      // Uniform FMM near-field radius (leaf-cell units)
+    int fmm_depth_bias = 0;       // Uniform FMM auto-depth bias (extra levels)
+    bool fmm_uniform_mac = false; // Uniform tree + MAC-built lists
     std::string fmm_accuracy = "auto"; // FMM accuracy preset: auto|high
     bool fmm_adaptive = false;    // Enable adaptive FMM tree
     double fmm_adaptive_theta = 0.5; // Adaptive MAC threshold
@@ -380,6 +382,9 @@ int main(int argc, char* argv[]) {
             ("fmm-theta", "fmm well-separation parameter", cxxopts::value<double>()->default_value("0.5"))
             ("fmm-near-radius", "uniform FMM near-field radius (>=1, leaf-cell units)",
              cxxopts::value<int>()->default_value("1"))
+            ("fmm-depth-bias", "uniform FMM auto-depth bias (>=0 extra levels)",
+             cxxopts::value<int>()->default_value("0"))
+            ("fmm-uniform-mac", "uniform tree with MAC-built interaction lists (U/V/W/X)")
             ("fmm-accuracy", "fmm accuracy preset: auto|high", cxxopts::value<std::string>()->default_value("auto"))
             ("fmm-adaptive", "enable adaptive FMM tree")
             ("fmm-adaptive-theta", "adaptive MAC threshold", cxxopts::value<double>()->default_value("0.5"))
@@ -431,6 +436,8 @@ int main(int argc, char* argv[]) {
         fmm_depth = result["fmm-depth"].as<int>();
         fmm_theta = result["fmm-theta"].as<double>();
         fmm_near_radius = result["fmm-near-radius"].as<int>();
+        fmm_depth_bias = result["fmm-depth-bias"].as<int>();
+        fmm_uniform_mac = result.count("fmm-uniform-mac") > 0;
         fmm_accuracy = result["fmm-accuracy"].as<std::string>();
         fmm_adaptive = result.count("fmm-adaptive") > 0;
         fmm_adaptive_theta = result["fmm-adaptive-theta"].as<double>();
@@ -468,6 +475,12 @@ int main(int argc, char* argv[]) {
             }
             if (fmm_near_radius < 1) {
                 throw std::invalid_argument("invalid fmm near radius (must be >= 1).");
+            }
+            if (fmm_depth_bias < 0) {
+                throw std::invalid_argument("invalid fmm depth bias (must be >= 0).");
+            }
+            if (fmm_adaptive && fmm_uniform_mac) {
+                throw std::invalid_argument("invalid fmm parameters (uniform MAC lists require adaptive=false).");
             }
             if (fmm_accuracy != "auto" && fmm_accuracy != "high") {
                 throw std::invalid_argument("invalid fmm accuracy preset (use auto or high).");
@@ -507,6 +520,8 @@ int main(int argc, char* argv[]) {
         } else {
             LOG(0, "  fmm order: " << fmm_order << ", fmm leaf: " << fmm_leaf << ", fmm depth: " << fmm_depth
                                   << ", fmm theta: " << fmm_theta << ", fmm near radius: " << fmm_near_radius
+                                  << ", fmm depth bias: " << fmm_depth_bias
+                                  << ", fmm uniform MAC: " << (fmm_uniform_mac ? "true" : "false")
                                   << ", fmm accuracy: " << fmm_accuracy
                                   << ", fmm adaptive: " << (fmm_adaptive ? "true" : "false")
                                   << ", fmm adaptive theta: " << fmm_adaptive_theta
@@ -580,6 +595,8 @@ int main(int argc, char* argv[]) {
     fmm_params.theta = fmm_theta;
     fmm_params.softening = softening;
     fmm_params.near_field_radius = fmm_near_radius;
+    fmm_params.uniform_depth_bias = fmm_depth_bias;
+    fmm_params.uniform_mac_lists = fmm_uniform_mac;
 
     if (fmm_params.adaptive && size > 1 && rank == 0 && logging_enabled) {
         LOG(0, "Adaptive FMM enabled for multi-rank run; using adaptive LET exchange.");

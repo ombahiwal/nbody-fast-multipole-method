@@ -20,6 +20,8 @@ struct FmmParameters {
     double theta = 0.0;         // Well-separation parameter (s / d < theta). 0 = unused.
     double softening = 1e-11;   // Softening parameter (AU)
     int near_field_radius = 1; // Uniform FMM: near-field radius in leaf-cell units (>=1).
+    int uniform_depth_bias = 0; // Uniform FMM: extra levels to add when auto depth is used (>=0).
+    bool uniform_mac_lists = false; // Uniform tree + MAC-built U/V/W/X lists (uses adaptive lists without adaptive tree).
     bool use_fixed_root = false;  // Use provided root bounds for distributed runs
     Position root_min{};          // Global min corner when use_fixed_root = true
     double root_size = 0.0;       // Global root size when use_fixed_root = true
