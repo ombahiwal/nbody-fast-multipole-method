@@ -1,0 +1,18 @@
+{
+  "method": "fmm",
+  "accuracy_label": "order",
+  "accuracy_value": "3",
+  "fixed_nodes": 4,
+  "fixed_threads": 32,
+  "fixed_bodies": 300000,
+  "fmm_order": 3,
+  "fmm_leaf": 100,
+  "fmm_leaf_adaptive": 200,
+  "fmm_depth": -1,
+  "fmm_depth_bias": 0,
+  "fmm_depth_adaptive": "-1",
+  "fmm_near_radius": 1,
+  "fmm_theta": 0.5,
+  "fmm_adaptive_theta": 0.8,
+  "fmm_adaptive_default": 0
+}
