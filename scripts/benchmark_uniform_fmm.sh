@@ -42,7 +42,7 @@ if [ ! -f "CMakeLists.txt" ]; then
 fi
 
 # Defaults
-NODES_ARG="4"
+NODES_ARG="1 2 3"
 RANKS_PER_NODE_ARG="1 2 4"
 THREADS_ARG="1 2 4 8 16 32"
 BASE_N=300000
