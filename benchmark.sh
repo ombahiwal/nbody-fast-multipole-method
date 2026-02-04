@@ -84,7 +84,6 @@ fmm_order=${7:-${FMM_ORDER:-"3"}}
 fmm_leaf=${8:-${FMM_LEAF:-"100"}}
 fmm_depth=${9:-${FMM_DEPTH:-"-1"}}
 fmm_depth_bias=${FMM_DEPTH_BIAS:-"0"}
-fmm_depth_bias=${FMM_DEPTH_BIAS:-"0"}
 fmm_adaptive_default=${FMM_ADAPTIVE:-0}
 fmm_theta=${FMM_THETA:-"0.5"}
 fmm_adaptive_theta=${FMM_ADAPTIVE_THETA:-"0.8"}
@@ -96,6 +95,7 @@ min_fmm_depth=${MIN_FMM_DEPTH:-"5"}
 warn_shallow_depth=${WARN_SHALLOW_DEPTH:-0}
 softening=${SOFTENING:-"1e-11"}
 fmm_near_radius=${FMM_NEAR_RADIUS:-1}
+SKIP_PLOTS=${SKIP_PLOTS:-1}
 validate_csv_enabled=${VALIDATE_CSV:-1}
 validate_csv_n=${VALIDATE_N:-2000}
 validate_csv_sample=${VALIDATE_SAMPLE:-500}
@@ -1601,9 +1601,14 @@ PY
     echo "Phase 8 completed."
 fi
 
-# =======================
-# Generate Plots using GNUplot
-# =======================
+ # =======================
+ # Generate Plots using GNUplot
+ # =======================
+
+if [ "${SKIP_PLOTS:-0}" = "1" ]; then
+    echo "Skipping plot generation (SKIP_PLOTS=1)."
+    exit 0
+fi
 
 echo "Generating Plots..."
 
