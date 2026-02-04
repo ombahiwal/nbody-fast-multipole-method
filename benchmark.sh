@@ -101,12 +101,12 @@ validate_csv_n=${VALIDATE_N:-2000}
 validate_csv_sample=${VALIDATE_SAMPLE:-500}
 validate_csv_seed=${VALIDATE_SEED:-42}
 
-# Optional FMM-only sweeps (enabled by default)
-sweep_fmm_leaf=${SWEEP_FMM_LEAF:-1}
-sweep_fmm_depth=${SWEEP_FMM_DEPTH:-1}
-sweep_fmm_grid=${SWEEP_FMM_GRID:-1}
-sweep_fmm_adaptive=${SWEEP_FMM_ADAPTIVE:-1}
-compare_fmm_modes=${COMPARE_FMM_MODES:-1}
+# Optional FMM-only sweeps (disabled; keep only main phases + uniform/adaptive compare)
+sweep_fmm_leaf=0
+sweep_fmm_depth=0
+sweep_fmm_grid=0
+sweep_fmm_adaptive=0
+compare_fmm_modes=1
 fmm_leaf_values=(${FMM_LEAF_VALUES:-"100 200 400"})
 fmm_depth_values=(${FMM_DEPTH_VALUES:-"-1 3 4 5"})
 fmm_order_values=(${FMM_ORDER_VALUES:-"3 4 5"})
