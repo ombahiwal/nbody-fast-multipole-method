@@ -109,7 +109,7 @@ sweep_fmm_adaptive=${SWEEP_FMM_ADAPTIVE:-1}
 compare_fmm_modes=${COMPARE_FMM_MODES:-1}
 fmm_leaf_values=(${FMM_LEAF_VALUES:-"100 200 400"})
 fmm_depth_values=(${FMM_DEPTH_VALUES:-"-1 3 4 5"})
-fmm_order_values=(${FMM_ORDER_VALUES:-"3 4 5"})
+fmm_order_values=(${FMM_ORDER_VALUES:-"3 4 5 6"})
 # Adaptive sweep values: use 0 for uniform baseline, >0 as adaptive-theta values.
 fmm_adaptive_values=(${FMM_ADAPTIVE_VALUES:-"0 0.6 0.8 1.0"})
 # Weak scaling enabled by default; set WEAK_SCALE=0 to disable.
