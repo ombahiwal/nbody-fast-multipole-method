@@ -5,7 +5,7 @@
 #SBATCH --job-name="bnchmrk"
 #SBATCH --output=benchmark_output.out
 #SBATCH --error=benchmark_error.err
-#SBATCH --time=02:00:00
+#SBATCH --time=10:00:00
 #SBATCH --nodes=4
 #SBATCH --exclusive
 

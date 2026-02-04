@@ -4,7 +4,7 @@
 #SBATCH --job-name="uniform_fmm_bench"
 #SBATCH --output=uniform_fmm_bench.out
 #SBATCH --error=uniform_fmm_bench.err
-#SBATCH --time=02:00:00
+#SBATCH --time=10:00:00
 #SBATCH --nodes=4
 #SBATCH --exclusive
 
@@ -54,14 +54,14 @@ FILE="data/scenario2_300000.csv"
 LAUNCHER="auto"
 DRY_RUN=0
 DO_STRONG=1
-DO_WEAK=0
+DO_WEAK=1
 
 DEPTH_DEFAULT="-1"
 P_VALUES_DEFAULT="3 4 5 6"
 LEAF_VALUES_DEFAULT="64 100 128 256"
 NEAR_VALUES_DEFAULT="1"
 SOFT_VALUES_DEFAULT="1e-11"
-DEPTH_BIAS_VALUES_DEFAULT="0"
+DEPTH_BIAS_VALUES_DEFAULT="0 1"
 
 WARMUP=${WARMUP:-1}
 REPS=${REPS:-3}
