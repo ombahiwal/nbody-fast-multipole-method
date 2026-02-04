@@ -12,6 +12,17 @@ Parallel FMM + Barnes–Hut Simulator
 
 ---
 
+### API documentation (Doxygen)
+
+```bash
+# Generate API docs (requires doxygen)
+doxygen Doxyfile
+# or via CMake:
+cmake --build build --target doxygen
+```
+
+Docs are written to `docs/doxygen/html/index.html`.
+
 ## 1. Build and Test
 
 ```bash
@@ -41,16 +52,6 @@ cmake --build build-release -j 8
 
 **Note:** coverage flags are only enabled when `-DENABLE_COVERAGE=ON`. Release builds are coverage‑free by default.
 
-### API documentation (Doxygen)
-
-```bash
-# Generate API docs (requires doxygen)
-doxygen Doxyfile
-# or via CMake:
-cmake --build build --target doxygen
-```
-
-Docs are written to `docs/doxygen/html/index.html`.
 
 ### Validation & regression (uniform GR FMM)
 
@@ -67,22 +68,14 @@ build-release/validate_fmm --csv data/scenario1.csv --n 200 --dump 50 --dump-vec
 python3 tools/compare_regression.py tools_out/new_dump.txt tools_out/baseline_dump.txt
 ```
 
-### Comparisons (BH + adaptive=true)
+### validate fmm
 
 ```bash
-# Barnes–Hut vs direct (small N)
-OMP_NUM_THREADS=1 build-debug/validate_fmm --n 200 --p 3 --leaf 100 --depth -1 --near-radius 1 \
-  --softening 1e-11 --seed 42 --bh-compare
 
 # Adaptive FMM vs direct (small N)
+
 OMP_NUM_THREADS=1 build-debug/validate_fmm --n 200 --p 3 --leaf 100 --depth -1 --near-radius 1 \
   --softening 1e-11 --seed 42 --adaptive
-```
-
-Or run the full suite:
-
-```bash
-bash tools/run_validation_suite.sh
 ```
 
 ### N=300k evaluation timing (uniform / BH / adaptive)
@@ -218,42 +211,15 @@ python energy_plots/energyplots.py build/sim_scenario2_*.pvd energy_plots/
 - `benchmark.sh <csv> <dt> <t_end> <vs> <theta>` automates runtime vs bodies, threads, nodes, and an accuracy sweep. Use `METHOD=bh` for a θ sweep or `METHOD=fmm` to sweep FMM order.
 - Standard run (FMM): `METHOD=fmm FMM_ORDER=4 sbatch benchmark.sh data/scenario2_300000.csv 1h 1d 1d 1.05` (4 nodes × 8 threads).
 
----
-
-## 7. Uniform FMM Benchmarking (cluster ready)
-
-See [docs/BENCHMARKING.md](docs/BENCHMARKING.md) for the uniform‑FMM benchmarking script, scaling studies, tuning sweeps, and plotting instructions.
-
----
-
-## 8. Runtime Performance
+## 7. Runtime Performance phase 1 BH
 
 - **Scenario1** 1541s (25 minutes)
 - **Scenario2** 1684s (28 minutes)
 
-the latest `sbatch` job outputs are in `final_state` folder
 
-## 9. Repository Layout
+## 8. Documentation
 
-```
-README.md                       # This document
-SCENARIO_GUIDE.md               # How to regenerate Scenario 1 & 2 CSV files
-run_scenario1.sh / run_scenario2.sh # Run and time scenarios
-submission.sh                   
-benchmark.sh & benchmark/       # Scaling scripts + plots
-energy_plots/                   # Energy extraction script + per-scenario outputs
-final_states/                   # Ready-to-ship CSVs and logs
-data/                           # scenario1.csv, scenario2_300000.csv, raw inputs
-include/                        # Headers (FMM, Barnes-Hut, integration, IO, etc.)
-src/                            # Implementation files
-tests/ & third_party            # 13 GoogleTest suites
-```
-
----
-
-## 10. Documentation
-
-### Simulation loop
+### Simulation loop BH
 
 1. **MPI broadcast** – masses, positions, velocities, and orbit classes are broadcast so each rank starts with the same state (`src/main.cpp`).
 2. **Barycentric correction** – before any scatter we subtract `(Σ m·v)/(Σ m)` from every velocity so the center of mass is at rest.

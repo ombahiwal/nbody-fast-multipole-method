@@ -86,6 +86,9 @@ Options:
   --file <csv>              Input CSV file
   --dry-run                 Print commands without executing
   -h, --help                Show this help
+
+Environment:
+  MAX_THREADS_PER_NODE      Cap cores used per node (default: 32)
 EOF
 }
 
@@ -242,6 +245,14 @@ elif command -v sysctl >/dev/null 2>&1; then
     cores_per_node=$(sysctl -n hw.logicalcpu || echo 0)
 fi
 
+# Optional cap for cluster allocations (e.g., 32 cores per node on simcl1).
+max_threads_per_node=${MAX_THREADS_PER_NODE:-32}
+if [ "$max_threads_per_node" -gt 0 ]; then
+    if [ "$cores_per_node" -le 0 ] || [ "$max_threads_per_node" -lt "$cores_per_node" ]; then
+        cores_per_node="$max_threads_per_node"
+    fi
+fi
+
 build_launcher_cmd() {
     local nodes="$1"
     local rpn="$2"
@@ -260,6 +271,29 @@ build_launcher_cmd() {
         exit 1
     fi
     echo "${cmd[@]}"
+}
+
+threads_for_rpn() {
+    local rpn="$1"
+    local max_threads=0
+    if [ "$cores_per_node" -gt 0 ] && [ "$rpn" -gt 0 ]; then
+        max_threads=$((cores_per_node / rpn))
+    fi
+    local out=()
+    for t in "${THREADS_LIST[@]}"; do
+        if [ "$max_threads" -gt 0 ] && [ "$t" -gt "$max_threads" ]; then
+            continue
+        fi
+        out+=("$t")
+    done
+    if [ "${#out[@]}" -eq 0 ]; then
+        if [ "$max_threads" -gt 0 ]; then
+            out+=("$max_threads")
+        else
+            out+=("1")
+        fi
+    fi
+    echo "${out[@]}"
 }
 
 now_seconds() {
@@ -322,8 +356,9 @@ run_eval_once() {
     local leaf="$6"
     local depth="$7"
     local depth_bias="$8"
-    local soft="$9"
-    local rep_label="${10}"
+    local near="${9}"
+    local soft="${10}"
+    local rep_label="${11}"
 
     local total_cores=$((nodes * rpn * threads))
     local log_file="$OUTDIR/logs/eval_${rep_label}_n${n}_p${p}_leaf${leaf}_d${depth}_bias${depth_bias}_r${rpn}_t${threads}_n${nodes}.log"
@@ -339,7 +374,7 @@ run_eval_once() {
     fi
     cmd+=("$SIM_EXE" --file "$FILE" --dt "$DT_STR" --t_end "$eval_t_end" --vs "$eval_t_end" \
           --vs_dir "$OUTDIR/tmp" --method fmm --fmm-p "$p" --fmm-leaf "$leaf" \
-          --fmm-depth "$depth" --fmm-depth-bias "$depth_bias" --softening "$soft" \
+          --fmm-depth "$depth" --fmm-depth-bias "$depth_bias" --fmm-near-radius "$near" --softening "$soft" \
           --bodies "$n" --benchmark --log)
 
     if [ "$DRY_RUN" -eq 1 ]; then
@@ -393,9 +428,10 @@ run_sim_once() {
     local leaf="$6"
     local depth="$7"
     local depth_bias="$8"
-    local soft="$9"
-    local steps="${10}"
-    local rep_label="${11}"
+    local near="${9}"
+    local soft="${10}"
+    local steps="${11}"
+    local rep_label="${12}"
 
     local log_file="$OUTDIR/logs/sim_${rep_label}_n${n}_p${p}_leaf${leaf}_d${depth}_bias${depth_bias}_r${rpn}_t${threads}_n${nodes}.log"
 
@@ -409,7 +445,7 @@ run_sim_once() {
     fi
     cmd+=("$SIM_EXE" --file "$FILE" --dt "$DT_STR" --t_end "$t_end" --vs "$VS_STR" \
           --vs_dir "$OUTDIR/tmp" --method fmm --fmm-p "$p" --fmm-leaf "$leaf" \
-          --fmm-depth "$depth" --fmm-depth-bias "$depth_bias" --softening "$soft" \
+          --fmm-depth "$depth" --fmm-depth-bias "$depth_bias" --fmm-near-radius "$near" --softening "$soft" \
           --bodies "$n" --benchmark)
 
     if [ "$DRY_RUN" -eq 1 ]; then
@@ -442,10 +478,11 @@ check_oversubscription() {
     if [ "$cores_per_node" -gt 0 ]; then
         local needed=$((rpn * threads))
         if [ "$needed" -gt "$cores_per_node" ]; then
-            echo "Error: oversubscription detected: ranks_per_node * threads = $needed > cores_per_node=$cores_per_node" >&2
-            exit 1
+            echo "Warning: oversubscription detected: ranks_per_node * threads = $needed > cores_per_node=$cores_per_node (skipping config)" >&2
+            return 1
         fi
     fi
+    return 0
 }
 
 run_config() {
@@ -464,20 +501,22 @@ run_config() {
     local near="${13}"
     local soft="${14}"
 
-    check_oversubscription "$rpn" "$threads"
+    if ! check_oversubscription "$rpn" "$threads"; then
+        return 0
+    fi
 
     local eval_values=()
     local m2l_values=()
     local sim_values=()
 
     for ((w=1; w<=WARMUP; w++)); do
-        run_eval_once "$nodes" "$rpn" "$threads" "$n" "$p" "$leaf" "$depth" "$depth_bias" "$soft" "warmup${w}" >/dev/null || true
-        run_sim_once "$nodes" "$rpn" "$threads" "$n" "$p" "$leaf" "$depth" "$depth_bias" "$soft" "$steps" "warmup${w}" >/dev/null || true
+        run_eval_once "$nodes" "$rpn" "$threads" "$n" "$p" "$leaf" "$depth" "$depth_bias" "$near" "$soft" "warmup${w}" >/dev/null || true
+        run_sim_once "$nodes" "$rpn" "$threads" "$n" "$p" "$leaf" "$depth" "$depth_bias" "$near" "$soft" "$steps" "warmup${w}" >/dev/null || true
     done
 
     for ((r=1; r<=REPS; r++)); do
         local eval_out
-        eval_out=$(run_eval_once "$nodes" "$rpn" "$threads" "$n" "$p" "$leaf" "$depth" "$depth_bias" "$soft" "rep${r}")
+        eval_out=$(run_eval_once "$nodes" "$rpn" "$threads" "$n" "$p" "$leaf" "$depth" "$depth_bias" "$near" "$soft" "rep${r}")
         local eval_ms
         local m2l_ms
         eval_ms=$(echo "$eval_out" | awk -F',' '{print $1}')
@@ -488,7 +527,7 @@ run_config() {
         fi
 
         local sim_ms
-        sim_ms=$(run_sim_once "$nodes" "$rpn" "$threads" "$n" "$p" "$leaf" "$depth" "$depth_bias" "$soft" "$steps" "rep${r}")
+        sim_ms=$(run_sim_once "$nodes" "$rpn" "$threads" "$n" "$p" "$leaf" "$depth" "$depth_bias" "$near" "$soft" "$steps" "rep${r}")
         sim_values+=("$sim_ms")
     done
 
@@ -518,7 +557,9 @@ EOF
 }
 
 # Scaling sweeps (strong/weak)
-base_total_cores=$((NODES_LIST[0] * RPN_LIST[0] * THREADS_LIST[0]))
+read -r -a _base_threads_list <<< "$(threads_for_rpn "${RPN_LIST[0]}")"
+base_threads=${_base_threads_list[0]}
+base_total_cores=$((NODES_LIST[0] * RPN_LIST[0] * base_threads))
 if [ "$base_total_cores" -le 0 ]; then
     base_total_cores=1
 fi
@@ -526,7 +567,8 @@ fi
 if [ "$DO_STRONG" -eq 1 ]; then
     for nodes in "${NODES_LIST[@]}"; do
         for rpn in "${RPN_LIST[@]}"; do
-            for threads in "${THREADS_LIST[@]}"; do
+            read -r -a threads_list <<< "$(threads_for_rpn "$rpn")"
+            for threads in "${threads_list[@]}"; do
                 n="$BASE_N"
                 run_config "scaling" "strong" "" "$nodes" "$rpn" "$threads" "$n" "$STEPS" \
                            "${P_VALUES[0]}" "${LEAF_VALUES[0]}" "$DEPTH" "${DEPTH_BIAS_VALUES[0]}" \
@@ -539,7 +581,8 @@ fi
 if [ "$DO_WEAK" -eq 1 ]; then
     for nodes in "${NODES_LIST[@]}"; do
         for rpn in "${RPN_LIST[@]}"; do
-            for threads in "${THREADS_LIST[@]}"; do
+            read -r -a threads_list <<< "$(threads_for_rpn "$rpn")"
+            for threads in "${threads_list[@]}"; do
                 total_cores=$((nodes * rpn * threads))
                 n=$((BASE_N * total_cores / base_total_cores))
                 run_config "scaling" "weak" "" "$nodes" "$rpn" "$threads" "$n" "$STEPS" \
@@ -553,7 +596,8 @@ fi
 # Tuning sweeps (baseline layout)
 BASE_NODES=${NODES_LIST[0]}
 BASE_RPN=${RPN_LIST[0]}
-BASE_THREADS=${THREADS_LIST[0]}
+read -r -a BASE_THREADS_LIST <<< "$(threads_for_rpn "$BASE_RPN")"
+BASE_THREADS=${BASE_THREADS_LIST[0]}
 
 for leaf in "${LEAF_VALUES[@]}"; do
     run_config "tuning" "tuning" "leaf" "$BASE_NODES" "$BASE_RPN" "$BASE_THREADS" "$BASE_N" "$STEPS" \
@@ -579,9 +623,11 @@ for soft in "${SOFT_VALUES[@]}"; do
                "${P_VALUES[0]}" "${LEAF_VALUES[0]}" "$DEPTH" "${DEPTH_BIAS_VALUES[0]}" "${NEAR_VALUES[0]}" "$soft"
 done
 
-# Near-field radius not supported by simulate; skip with message.
 if [ "${#NEAR_VALUES[@]}" -gt 1 ]; then
-    echo "Note: --near-radius is not supported by simulate; skipping near-radius sweep." >&2
+    for near in "${NEAR_VALUES[@]}"; do
+        run_config "tuning" "tuning" "near" "$BASE_NODES" "$BASE_RPN" "$BASE_THREADS" "$BASE_N" "$STEPS" \
+                   "${P_VALUES[0]}" "${LEAF_VALUES[0]}" "$DEPTH" "${DEPTH_BIAS_VALUES[0]}" "$near" "${SOFT_VALUES[0]}"
+    done
 fi
 
 # Plotting convenience
