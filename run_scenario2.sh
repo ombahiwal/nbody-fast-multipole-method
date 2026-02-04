@@ -22,7 +22,7 @@
 #SBATCH --job-name=scene2
 #SBATCH --nodes=4
 #SBATCH --ntasks-per-node=1
-#SBATCH --cpus-per-task=12
+#SBATCH --cpus-per-task=32
 #SBATCH --time=24:00:00
 #SBATCH --output=scenario2_%j.out
 #SBATCH --error=scenario2_%j.err

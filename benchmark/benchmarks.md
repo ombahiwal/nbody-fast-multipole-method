@@ -63,8 +63,8 @@ Source: `benchmark/scenario2_300000__dt_1h_tend_1d_vs_1d_fmm_p_3/`
 - Energy drift is lowest at p=4 in this sweep.
 
 Plot:
-- `benchmark/scenario2_300000__dt_1h_tend_1d_vs_1d_fmm_p_3/plot_order_uniform.png`
-- ![Uniform order sweep](scenario2_300000__dt_1h_tend_1d_vs_1d_fmm_p_3/plot_order_uniform.png)
+- `benchmark/scenario2_300000__dt_1h_tend_1d_vs_1d_fmm_p_3/plot_order.png`
+- ![Uniform order sweep](scenario2_300000__dt_1h_tend_1d_vs_1d_fmm_p_3/plot_order.png)
 
 ### Barnes–Hut baseline (Scenario 2, θ=1.05)
 Source: `benchmark/scenario2_300000__dt_1h_tend_1d_vs_1d_bh_theta_1.05/`
@@ -103,7 +103,6 @@ Plots:
 
 ## Limitations (current data)
 
-- Several p=4 sweep files are header-only (`data_order*.dat`, `data_fmm_leaf.dat`, `data_fmm_depth.dat`).
 - In the p=4 directory, `data_bodies_uniform.dat` and `data_bodies_adaptive.dat` are truncated relative to `data_bodies.csv`.
 - Multi-rank runs often omit `FMM_EVAL_TIME`, so evaluation metrics are not comparable across ranks.
 - Some runs were interrupted by cluster time limits.
