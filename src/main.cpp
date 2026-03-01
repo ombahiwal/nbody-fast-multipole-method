@@ -1247,9 +1247,11 @@ int main(int argc, char* argv[]) {
         dist_params.root_size = bounds.root_size;
         dist_params.dense_level = partition_level;
 
-        destroyFmmTree(fmm_tree);
-        fmm_tree = buildFmmTreeDistributed(fmm_eval_masses, fmm_eval_positions,
-                                           static_cast<size_t>(local_n), dist_params);
+        bool reused_distributed_tree = updateFmmTreeDistributed(
+            fmm_tree, fmm_eval_masses, fmm_eval_positions, static_cast<size_t>(local_n), dist_params);
+        if (logging_enabled) {
+            LOG(0, "FMM_DISTRIBUTED_TREE_REUSED: " << (reused_distributed_tree ? 1 : 0));
+        }
 
         std::vector<double> dense_coeffs;
         exportFmmDenseMultipoles(fmm_tree, partition_level, dense_coeffs);

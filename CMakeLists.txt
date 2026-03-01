@@ -92,6 +92,10 @@ target_link_libraries(orbital_converter PRIVATE ${LIBRARY_NAME})
 add_executable(validate_fmm tools/validate_fmm.cpp)
 target_link_libraries(validate_fmm PRIVATE ${LIBRARY_NAME})
 
+# Benchmark utility: compare forced rebuild vs reusable-tree uniform FMM timesteps
+add_executable(fmm_reuse_bench tools/fmm_reuse_bench.cpp)
+target_link_libraries(fmm_reuse_bench PRIVATE ${LIBRARY_NAME})
+
 # Add tests
 option(WITH_TESTS "Build the tests." ON)
 if(WITH_TESTS)

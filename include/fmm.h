@@ -141,6 +141,12 @@ FmmTree* buildFmmTreeDistributed(const std::vector<double>& masses,
                                  size_t local_count,
                                  const FmmParameters& params);
 
+bool updateFmmTreeDistributed(FmmTree*& tree,
+                              const std::vector<double>& masses,
+                              const std::vector<Position>& positions,
+                              size_t local_count,
+                              const FmmParameters& params);
+
 void recomputeFmmLocals(FmmTree* tree);
 
 void evaluateFmmTreeAccelerations(const FmmTree* tree,

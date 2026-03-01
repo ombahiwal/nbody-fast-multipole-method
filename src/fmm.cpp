@@ -500,6 +500,21 @@ public:
     bool update(const std::vector<double>& masses,
                 const std::vector<Position>& positions,
                 const FmmParameters& params) {
+        return updateWithLocalCount(masses, positions, positions.size(), params);
+    }
+
+    bool updateDistributed(const std::vector<double>& masses,
+                           const std::vector<Position>& positions,
+                           size_t local_count,
+                           const FmmParameters& params) {
+        return updateWithLocalCount(masses, positions, local_count, params);
+    }
+
+private:
+    bool updateWithLocalCount(const std::vector<double>& masses,
+                              const std::vector<Position>& positions,
+                              size_t local_count,
+                              const FmmParameters& params) {
         if (adaptive_) {
             return false;
         }
@@ -512,7 +527,7 @@ public:
         // Fixed-depth updates only; adaptive trees are rebuilt each step.
         masses_ = &masses;
         positions_ = &positions;
-        local_count_ = positions.size();
+        local_count_ = std::min(local_count, positions.size());
 
         clearLeafParticles();
         leaf_nodes_dirty_ = false;
@@ -536,7 +551,7 @@ public:
         }
         return true;
     }
-
+public:
     void recomputeLocals() {
         if (adaptive_) {
             buildAdaptiveInteractionLists();
@@ -3567,11 +3582,17 @@ void computeAccelerationsFMM(const std::vector<double>& masses,
                              const FmmParameters& params) {
     (void)local_masses;
     double build_start = logging_enabled ? MPI_Wtime() : 0.0;
-    // Classical FMM rebuild: recompute tree every timestep for correctness.
-    delete tree;
-    tree = new FmmTree(masses, positions, params);
+    bool reused_tree = false;
+    if (tree != nullptr) {
+        reused_tree = tree->update(masses, positions, params);
+    }
+    if (!reused_tree) {
+        delete tree;
+        tree = new FmmTree(masses, positions, params);
+    }
     if (logging_enabled) {
         std::cout << "FMM_BUILD_TIME: " << (MPI_Wtime() - build_start) << std::endl;
+        std::cout << "FMM_TREE_REUSED: " << (reused_tree ? 1 : 0) << std::endl;
     }
     double eval_start = logging_enabled ? MPI_Wtime() : 0.0;
     tree->evaluateAccelerations(local_positions, local_accelerations, G);
@@ -4046,6 +4067,22 @@ FmmTree* buildFmmTreeDistributed(const std::vector<double>& masses,
                                  size_t local_count,
                                  const FmmParameters& params) {
     return new FmmTree(masses, positions, params, local_count, true);
+}
+
+bool updateFmmTreeDistributed(FmmTree*& tree,
+                              const std::vector<double>& masses,
+                              const std::vector<Position>& positions,
+                              size_t local_count,
+                              const FmmParameters& params) {
+    bool reused = false;
+    if (tree != nullptr) {
+        reused = tree->updateDistributed(masses, positions, local_count, params);
+    }
+    if (!reused) {
+        delete tree;
+        tree = new FmmTree(masses, positions, params, local_count, true);
+    }
+    return reused;
 }
 
 void recomputeFmmLocals(FmmTree* tree) {

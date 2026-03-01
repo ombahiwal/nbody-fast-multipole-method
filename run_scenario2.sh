@@ -162,6 +162,7 @@ echo "  t_end:          1y"
 echo "  vs:             7d"
 echo "  vs_dir:         sim_s2"
 echo "  method:         fmm"
+echo "  softening:      0"
 echo "  fmm_p:          ${FMM_ORDER:-4}"
 echo "  fmm_leaf:       ${FMM_LEAF:-100}"
 echo "  fmm_depth_bias: ${FMM_DEPTH_BIAS:-0}"
@@ -245,7 +246,7 @@ for RUN_ADAPTIVE in "${ADAPTIVE_RUNS[@]}"; do
         --t_end 1y \
         --vs 7d \
         --vs_dir $VS_DIR \
-        --method fmm --fmm-p ${FMM_ORDER:-4} --fmm-leaf ${FMM_LEAF:-100} --fmm-depth-bias ${FMM_DEPTH_BIAS:-0} \
+        --method fmm --softening 0 --fmm-p ${FMM_ORDER:-4} --fmm-leaf ${FMM_LEAF:-100} --fmm-depth-bias ${FMM_DEPTH_BIAS:-0} \
         $ADAPTIVE_FLAG $ADAPTIVE_THETA_FLAG
 EOF
     echo ""
@@ -264,7 +265,7 @@ EOF
         --t_end 1y \
         --vs 7d \
         --vs_dir "$VS_DIR" \
-        --method fmm --fmm-p ${FMM_ORDER:-4} --fmm-leaf ${FMM_LEAF:-100} --fmm-depth-bias ${FMM_DEPTH_BIAS:-0} \
+        --method fmm --softening 0 --fmm-p ${FMM_ORDER:-4} --fmm-leaf ${FMM_LEAF:-100} --fmm-depth-bias ${FMM_DEPTH_BIAS:-0} \
         $ADAPTIVE_FLAG $ADAPTIVE_THETA_FLAG
     EXIT_CODE=$?
     END_TIME=$(date +%s)

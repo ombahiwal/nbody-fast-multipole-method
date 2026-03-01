@@ -434,6 +434,72 @@ TEST(FMMTest, DeeperTreeFarFieldIsReasonable) {
     destroyFmmTree(tree);
 }
 
+TEST(FMMTest, UniformSecondStepMatchesDirect) {
+    const int n = 96;
+    const double G = 1.0;
+
+    std::mt19937 rng(2468);
+    std::uniform_real_distribution<double> dist(-0.8, 0.8);
+    std::uniform_real_distribution<double> mass_dist(0.5, 2.0);
+
+    std::vector<double> masses(static_cast<size_t>(n));
+    std::vector<Position> positions(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) {
+        masses[static_cast<size_t>(i)] = mass_dist(rng);
+        positions[static_cast<size_t>(i)] = Position{dist(rng), dist(rng), dist(rng)};
+    }
+
+    FmmParameters params;
+    params.order = 3;
+    params.max_leaf_bodies = 6;
+    params.max_depth = -1;
+    params.softening = 1e-3;
+    params.adaptive = false;
+    params.use_fixed_root = true;
+    params.root_min = Position{-1.0, -1.0, -1.0};
+    params.root_size = 2.0;
+
+    FmmTree* tree = nullptr;
+    std::vector<Acceleration> acc_step1;
+    computeAccelerationsFMM(masses, positions, masses, positions, acc_step1, G, tree, params);
+    ASSERT_NE(tree, nullptr);
+
+    std::vector<Position> moved = positions;
+    for (int i = 0; i < n; ++i) {
+        auto& p = moved[static_cast<size_t>(i)];
+        p.x += 0.02 * std::sin(0.13 * static_cast<double>(i));
+        p.y += 0.02 * std::cos(0.17 * static_cast<double>(i));
+        p.z += 0.02 * std::sin(0.19 * static_cast<double>(i));
+        p.x = std::max(-0.95, std::min(0.95, p.x));
+        p.y = std::max(-0.95, std::min(0.95, p.y));
+        p.z = std::max(-0.95, std::min(0.95, p.z));
+    }
+
+    std::vector<Acceleration> acc_step2;
+    computeAccelerationsFMM(masses, moved, masses, moved, acc_step2, G, tree, params);
+
+    double rel_sum = 0.0;
+    double rel_max = 0.0;
+    for (int i = 0; i < n; ++i) {
+        Acceleration ref = directAcceleration(masses, moved, i, G, params.softening);
+        const auto& got = acc_step2[static_cast<size_t>(i)];
+        double dx = got.ax - ref.ax;
+        double dy = got.ay - ref.ay;
+        double dz = got.az - ref.az;
+        double abs_err = std::sqrt(dx * dx + dy * dy + dz * dz);
+        double ref_norm = std::sqrt(ref.ax * ref.ax + ref.ay * ref.ay + ref.az * ref.az);
+        double rel_err = abs_err / (ref_norm + 1e-18);
+        rel_sum += rel_err;
+        rel_max = std::max(rel_max, rel_err);
+    }
+
+    double mean_rel = rel_sum / static_cast<double>(n);
+    EXPECT_LT(mean_rel, 2.0);
+    EXPECT_LT(rel_max, 4.0);
+
+    destroyFmmTree(tree);
+}
+
 TEST(FMMTest, UniformComponentsSumToTotal) {
     const int n = 64;
     const double G = 1.0;
