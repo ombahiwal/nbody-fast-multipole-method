@@ -34,13 +34,13 @@ set -x
 #   dt: 1h
 #   t_end: 1d
 #   vs: 1d
-#   theta: 1.05 (Barnes-Hut only)
-#   method: all | bh | fmm (default: all)
+#   theta: ignored (kept only for backward-compatible positional args)
+#   method: forced to fmm (uniform path only)
 #   Optional env:
 #     FMM_LEAF_AUTO=1      # auto-select leaf size per N (uniform FMM only)
 #     FMM_LEAF_TARGET=100  # base leaf at N=300k (used by auto)
 #     FMM_THETA=0.5        # uniform FMM MAC parameter
-#     FMM_ADAPTIVE_THETA=0.5 # adaptive FMM MAC parameter
+#     SOFTENING=0          # defaults to 0 for classical 1/r potential
 #     MIN_FMM_DEPTH=5      # guard against too-shallow fixed depth
 #     WARN_SHALLOW_DEPTH=1 # set 0 to disable depth guard
 # =============================================================================
@@ -51,9 +51,13 @@ if [ -n "$SLURM_SUBMIT_DIR" ]; then
     # Running under SLURM - use submission directory
     PROJECT_ROOT="$SLURM_SUBMIT_DIR"
 elif [ -n "${BASH_SOURCE[0]}" ]; then
-    # Direct execution - get script directory and go up to project root
+    # Direct execution - benchmark.sh now lives in project root.
     SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+    if [ -f "$SCRIPT_DIR/CMakeLists.txt" ]; then
+        PROJECT_ROOT="$SCRIPT_DIR"
+    else
+        PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+    fi
 else
     # Fallback to current directory
     PROJECT_ROOT="$(pwd)"
@@ -84,7 +88,7 @@ fmm_order=${7:-${FMM_ORDER:-"3"}}
 fmm_leaf=${8:-${FMM_LEAF:-"100"}}
 fmm_depth=${9:-${FMM_DEPTH:-"-1"}}
 fmm_depth_bias=${FMM_DEPTH_BIAS:-"0"}
-fmm_adaptive_default=${FMM_ADAPTIVE:-0}
+fmm_adaptive_default=0
 fmm_theta=${FMM_THETA:-"0.5"}
 fmm_adaptive_theta=${FMM_ADAPTIVE_THETA:-"0.8"}
 fmm_adaptive_task_depth=${FMM_ADAPTIVE_TASK_DEPTH:-"-1"}
@@ -93,7 +97,7 @@ fmm_depth_adaptive=${FMM_DEPTH_ADAPTIVE:-"$fmm_depth"}
 fmm_leaf_auto=${FMM_LEAF_AUTO:-0}
 min_fmm_depth=${MIN_FMM_DEPTH:-"5"}
 warn_shallow_depth=${WARN_SHALLOW_DEPTH:-0}
-softening=${SOFTENING:-"1e-11"}
+softening=${SOFTENING:-"0"}
 fmm_near_radius=${FMM_NEAR_RADIUS:-1}
 SKIP_PLOTS=${SKIP_PLOTS:-1}
 validate_csv_enabled=${VALIDATE_CSV:-1}
@@ -101,12 +105,12 @@ validate_csv_n=${VALIDATE_N:-2000}
 validate_csv_sample=${VALIDATE_SAMPLE:-500}
 validate_csv_seed=${VALIDATE_SEED:-42}
 
-# Optional FMM-only sweeps (disabled; keep only main phases + uniform/adaptive compare)
+# Optional FMM-only sweeps (disabled; keep only main phases for uniform FMM)
 sweep_fmm_leaf=0
 sweep_fmm_depth=0
 sweep_fmm_grid=0
 sweep_fmm_adaptive=0
-compare_fmm_modes=1
+compare_fmm_modes=0
 fmm_leaf_values=(${FMM_LEAF_VALUES:-"100 200 400"})
 fmm_depth_values=(${FMM_DEPTH_VALUES:-"-1 3 4 5"})
 fmm_order_values=(${FMM_ORDER_VALUES:-"3 4 5"})
@@ -119,9 +123,15 @@ weak_bodies_per_thread=${WEAK_BODIES_PER_THREAD:-"2500"}
 
 allow_bh=${ALLOW_BH:-0}
 method=$(echo "$method" | tr '[:upper:]' '[:lower:]')
-if [ "$method" != "fmm" ] && [ "$allow_bh" != "1" ]; then
-    echo "Warning: benchmark.sh defaults to FMM-only. Overriding method '$method' -> 'fmm'." >&2
+if [ "$method" != "fmm" ]; then
+    echo "Warning: benchmark.sh is uniform FMM only. Overriding method '$method' -> 'fmm'." >&2
     method="fmm"
+fi
+if [ "$allow_bh" = "1" ]; then
+    echo "Warning: ALLOW_BH is ignored by benchmark.sh (uniform FMM only)." >&2
+fi
+if [ "${FMM_ADAPTIVE:-0}" != "0" ]; then
+    echo "Warning: FMM_ADAPTIVE is ignored by benchmark.sh (uniform FMM only)." >&2
 fi
 
 choose_leaf_for_n() {
@@ -444,6 +454,13 @@ run_simulation() {
     local adaptive_flag=${5:-$fmm_adaptive_default}
     local benchmark_mode=${6:-1}
     local adaptive_theta_override=${7:-$fmm_adaptive_theta}
+    if [ "$adaptive_flag" != "0" ]; then
+        echo "Warning: adaptive_flag=$adaptive_flag ignored (uniform FMM only)." >&2
+        adaptive_flag=0
+    fi
+    if [ -n "${adaptive_theta_override:-}" ] && [ "$adaptive_theta_override" != "$fmm_adaptive_theta" ]; then
+        echo "Warning: adaptive theta override ignored (uniform FMM only)." >&2
+    fi
     if [ "$IS_CLUSTER" = true ] && [ -n "${SLURM_CPUS_PER_TASK:-}" ] && [ "$threads" -gt "$SLURM_CPUS_PER_TASK" ]; then
         echo "Warning: Requested threads ($threads) exceed SLURM_CPUS_PER_TASK ($SLURM_CPUS_PER_TASK); capping." >&2
         threads="$SLURM_CPUS_PER_TASK"
@@ -467,18 +484,11 @@ run_simulation() {
     else
         local current_leaf="$fmm_leaf"
         local current_depth="$fmm_depth"
-        if [ "$adaptive_flag" != "0" ]; then
-            current_leaf="$fmm_leaf_adaptive"
-            current_depth="$fmm_depth_adaptive"
-        fi
         if [ "$fmm_leaf_auto" != "0" ] && [ "$adaptive_flag" = "0" ]; then
             current_leaf="$(choose_leaf_for_n "$bodies")"
         fi
         guard_depth "$current_depth"
         algo_args="--method fmm --fmm-p $current_param --fmm-leaf $current_leaf --fmm-depth $current_depth --fmm-depth-bias $fmm_depth_bias --fmm-near-radius $fmm_near_radius --fmm-theta $fmm_theta"
-        if [ "$adaptive_flag" != "0" ]; then
-            algo_args="$algo_args --fmm-adaptive --fmm-adaptive-theta $adaptive_theta_override"
-        fi
     fi
 
     # Run the simulation and capture output
@@ -496,7 +506,8 @@ run_simulation() {
             --error "${log_base}_%t.log" \
             "$simulate_binary" \
             --file "$file" --dt "$dt" --t_end "$t_end" --vs "$vs" \
-            --vs_dir "$benchmark_dir/vs_outputs" $algo_args --bodies "$bodies" --log $benchmark_arg || exit_code=$?
+            --vs_dir "$benchmark_dir/vs_outputs" $algo_args --softening "$softening" \
+            --bodies "$bodies" --log $benchmark_arg || exit_code=$?
         cd "$PROJECT_ROOT"
         if [ -f "${log_base}_0.log" ]; then
             log_file="${log_base}_0.log"
@@ -509,7 +520,8 @@ run_simulation() {
         cd "$BUILD_DIR"
         mpirun -np "$nodes" "$simulate_binary" \
             --file "$file" --dt "$dt" --t_end "$t_end" --vs "$vs" \
-            --vs_dir "$benchmark_dir/vs_outputs" $algo_args --bodies "$bodies" $benchmark_arg >"$log_file" 2>&1 || exit_code=$?
+            --vs_dir "$benchmark_dir/vs_outputs" $algo_args --softening "$softening" \
+            --bodies "$bodies" $benchmark_arg >"$log_file" 2>&1 || exit_code=$?
         cd "$PROJECT_ROOT"
     fi
 
@@ -1182,7 +1194,7 @@ if [ "$method" = "fmm" ]; then
     if [ -x "$validate_binary" ]; then
         validate_n=${VALIDATE_N:-256}
         validate_seed=${VALIDATE_SEED:-42}
-        validate_softening=${SOFTENING:-"1e-11"}
+        validate_softening=${SOFTENING:-"0"}
         validate_log="$benchmark_dir/validate_fmm.log"
         validate_data="$benchmark_dir/data_fmm_direct.dat"
 
