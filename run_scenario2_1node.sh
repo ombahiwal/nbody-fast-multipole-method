@@ -14,8 +14,8 @@
 #   - Input file: data/scenario2_{num_bodies}.csv (e.g., scenario2_300000.csv)
 #
 # Output:
-#   - Final state CSV: data/scenario2_save.csv
-#   - Visualization files: build/sim_s2/*.pvd and build/sim_s2/*.vtp
+#   - Run-isolated outputs under: sim_s2_1node_outputs/<input>_<run_tag>/
+#   - Existing outputs are not overwritten by default
 # =============================================================================
 
 # SLURM directives for resource allocation
@@ -160,13 +160,27 @@ echo "  Total threads:  $((CPUS_PER_TASK * 1))"
 echo "  dt:             1h"
 echo "  t_end:          1y"
 echo "  vs:             7d"
-echo "  vs_dir:         sim_s2"
 echo "  method:         fmm"
 echo "  softening:      0"
 echo "  fmm_p:          ${FMM_ORDER:-4}"
 echo "  fmm_leaf:       ${FMM_LEAF:-100}"
 echo "  fmm_depth_bias: ${FMM_DEPTH_BIAS:-0}"
 echo "  fmm_adapt_theta:${FMM_ADAPTIVE_THETA:-0.8}"
+INPUT_STEM=$(basename "$INPUT_FILE" .csv)
+INPUT_BASENAME=$(basename "$INPUT_FILE" .csv)
+RUN_TAG="${RUN_TAG:-$(date +%Y%m%d_%H%M%S)_${SLURM_JOB_ID:-$$}}"
+OUTPUT_ROOT_BASE="$SCRIPT_DIR/sim_s2_1node_outputs/${INPUT_STEM}_${RUN_TAG}"
+OUTPUT_ROOT="$OUTPUT_ROOT_BASE"
+RUN_DIR_SUFFIX=1
+while [ -e "$OUTPUT_ROOT" ]; do
+    OUTPUT_ROOT="${OUTPUT_ROOT_BASE}_${RUN_DIR_SUFFIX}"
+    RUN_DIR_SUFFIX=$((RUN_DIR_SUFFIX + 1))
+done
+SIM_INPUT_FILE="$OUTPUT_ROOT/${INPUT_BASENAME}_${RUN_TAG}.csv"
+SIM_INPUT_STEM=$(basename "$SIM_INPUT_FILE" .csv)
+echo "  run_tag:        $RUN_TAG"
+echo "  output_root:    $OUTPUT_ROOT"
+echo "  sim_input_file: $SIM_INPUT_FILE"
 echo ""
 
 preflight_cluster() {
@@ -198,10 +212,31 @@ ensure_writable_dir() {
     rm -f "$probe"
 }
 
+unique_target_path() {
+    local base="$1"
+    if [ ! -e "$base" ]; then
+        echo "$base"
+        return
+    fi
+    local stem="${base%.*}"
+    local ext=""
+    if [ "$stem" != "$base" ]; then
+        ext=".${base##*.}"
+    fi
+    local i=1
+    while [ -e "${stem}_$i${ext}" ]; do
+        i=$((i + 1))
+    done
+    echo "${stem}_$i${ext}"
+}
+
 # Enforce FMM-only runs
 if [ -n "${METHOD:-}" ] && [ "$METHOD" != "fmm" ]; then
     echo -e "${YELLOW}Warning: METHOD=$METHOD ignored; Scenario 2 is FMM-only.${NC}"
 fi
+
+ensure_writable_dir "$OUTPUT_ROOT"
+cp -f "$INPUT_FILE" "$SIM_INPUT_FILE"
 
 preflight_cluster
 
@@ -227,7 +262,7 @@ for RUN_ADAPTIVE in "${ADAPTIVE_RUNS[@]}"; do
     if [ "$RUN_ADAPTIVE" = "1" ]; then
         RUN_SUFFIX="adaptive"
     fi
-    VS_DIR="$SCRIPT_DIR/sim_s2_${RUN_SUFFIX}"
+    VS_DIR="$OUTPUT_ROOT/vs_${RUN_SUFFIX}"
     ADAPTIVE_THETA_FLAG=""
     if [ "$RUN_ADAPTIVE" = "1" ]; then
         ADAPTIVE_FLAG="--fmm-adaptive"
@@ -241,7 +276,7 @@ for RUN_ADAPTIVE in "${ADAPTIVE_RUNS[@]}"; do
     echo "Command:"
     cat <<EOF
     srun --export=ALL --exclusive --nodes 1 --ntasks 1 --ntasks-per-node 1 --cpus-per-task $CPUS_PER_TASK ./simulate \
-        --file ../$INPUT_FILE \
+        --file $SIM_INPUT_FILE \
         --dt 1h \
         --t_end 1y \
         --vs 7d \
@@ -260,7 +295,7 @@ EOF
         --ntasks-per-node 1 \
         --cpus-per-task "$CPUS_PER_TASK" \
         ./simulate \
-        --file "../$INPUT_FILE" \
+        --file "$SIM_INPUT_FILE" \
         --dt 1h \
         --t_end 1y \
         --vs 7d \
@@ -288,11 +323,12 @@ EOF
     echo "Verifying Output Files (adaptive=$RUN_ADAPTIVE):"
     echo ""
 
-    FINAL_CSV="../data/scenario2_save.csv"
-    FINAL_CSV_TARGET="../data/scenario2_save_${RUN_SUFFIX}.csv"
+    FINAL_CSV="$OUTPUT_ROOT/scenario2_save.csv"
+    FINAL_CSV_TARGET="$OUTPUT_ROOT/scenario2_save_${RUN_SUFFIX}.csv"
     OUTPUT_BODIES=""
     if [ -f "$FINAL_CSV" ]; then
-        mv -f "$FINAL_CSV" "$FINAL_CSV_TARGET"
+        FINAL_CSV_TARGET=$(unique_target_path "$FINAL_CSV_TARGET")
+        mv "$FINAL_CSV" "$FINAL_CSV_TARGET"
         FINAL_CSV="$FINAL_CSV_TARGET"
         echo -e "${GREEN} Final state CSV: $FINAL_CSV${NC}"
         OUTPUT_BODIES=$(tail -n +2 "$FINAL_CSV" 2>/dev/null | wc -l | tr -d ' ')
@@ -304,12 +340,12 @@ EOF
         echo -e "${YELLOW}⚠️  Warning: Final state CSV not found: $FINAL_CSV${NC}"
     fi
 
-    INPUT_STEM=$(basename "$INPUT_FILE" .csv)
-    PVD_FILE="sim_${INPUT_STEM}_dt1h_tend1y_vs7d_bodies${BODY_COUNT}.pvd"
-    PVD_TARGET="${PVD_FILE%.pvd}_${RUN_SUFFIX}.pvd"
+    PVD_FILE="sim_${SIM_INPUT_STEM}_dt1h_tend1y_vs7d_bodies${BODY_COUNT}.pvd"
+    PVD_TARGET="$OUTPUT_ROOT/${PVD_FILE%.pvd}_${RUN_SUFFIX}.pvd"
     VTP_COUNT="0"
     if [ -f "$PVD_FILE" ]; then
-        mv -f "$PVD_FILE" "$PVD_TARGET"
+        PVD_TARGET=$(unique_target_path "$PVD_TARGET")
+        mv "$PVD_FILE" "$PVD_TARGET"
         PVD_FILE="$PVD_TARGET"
         echo -e "${GREEN} PVD file: $PVD_FILE${NC}"
         VTP_COUNT=$(find "$VS_DIR" -name "*.vtp" 2>/dev/null | wc -l | tr -d ' ')
@@ -355,4 +391,5 @@ done
 echo ""
 echo "=============================================================================="
 echo -e "${GREEN}Scenario 2 Complete!${NC}"
+echo "Outputs saved under: $OUTPUT_ROOT"
 echo "=============================================================================="
