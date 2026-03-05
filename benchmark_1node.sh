@@ -12,8 +12,9 @@
 
 set -euo pipefail
 
-# Resolve project root (same style as other run scripts)
-if [ -n "${SLURM_SUBMIT_DIR:-}" ]; then
+# Resolve project root robustly:
+# prefer SLURM submit dir only if it contains this project, otherwise fallback to script dir.
+if [ -n "${SLURM_SUBMIT_DIR:-}" ] && [ -f "${SLURM_SUBMIT_DIR}/CMakeLists.txt" ]; then
     PROJECT_ROOT="$SLURM_SUBMIT_DIR"
 elif [ -n "${BASH_SOURCE[0]:-}" ]; then
     PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -100,13 +101,41 @@ sanitized_file=$(basename "$input_abs" .csv | tr -c 'A-Za-z0-9' '_')
 accuracy_tag="p_${fmm_order}"
 benchmark_dir_base="$PROJECT_ROOT/benchmark/${sanitized_file}_dt_${dt}_tend_${t_end}_vs_${vs}_${method}_${accuracy_tag}"
 output_dir="${benchmark_dir_base}_${BENCHMARK_RUN_TAG}"
+actual_output_dir=""
+if [ -n "${BENCHMARK_OUTDIR:-}" ]; then
+    if [[ "$BENCHMARK_OUTDIR" != /* ]]; then
+        outdir_base="$PROJECT_ROOT/$BENCHMARK_OUTDIR"
+    else
+        outdir_base="$BENCHMARK_OUTDIR"
+    fi
+    # benchmark.sh may suffix this path to avoid overwrite.
+    matched_outdir=$(ls -1dt "${outdir_base}"* 2>/dev/null | head -1 || true)
+    if [ -n "${matched_outdir:-}" ]; then
+        actual_output_dir="$matched_outdir"
+    else
+        actual_output_dir="$outdir_base"
+    fi
+else
+    # benchmark.sh may append suffixes (_1, _2, ...) to avoid overwrite.
+    matched_dir=$(ls -1dt "${benchmark_dir_base}_${BENCHMARK_RUN_TAG}"* 2>/dev/null | head -1 || true)
+    if [ -n "${matched_dir:-}" ]; then
+        actual_output_dir="$matched_dir"
+    else
+        actual_output_dir="$output_dir"
+    fi
+fi
 
 echo ""
 echo "=============================================================================="
 echo "1-node benchmark finished."
 echo "Expected output directory:"
 echo "  $output_dir"
+echo "Detected output directory:"
+echo "  $actual_output_dir"
 echo ""
 echo "If SKIP_PLOTS=1, generate plots later with:"
-echo "  python3 \"$PROJECT_ROOT/benchmark/plot_enhanced.py\" \"$output_dir\""
+echo "  python3 \"$PROJECT_ROOT/benchmark/plot_enhanced.py\" \"$actual_output_dir\""
+echo ""
+echo "Quick check:"
+echo "  ls -la \"$actual_output_dir\""
 echo "=============================================================================="
