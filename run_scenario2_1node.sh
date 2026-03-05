@@ -162,8 +162,10 @@ echo "  t_end:          1y"
 echo "  vs:             7d"
 echo "  method:         fmm"
 echo "  softening:      0"
-echo "  fmm_p:          ${FMM_ORDER:-4}"
+echo "  fmm_p:          ${FMM_ORDER:-5}"
 echo "  fmm_leaf:       ${FMM_LEAF:-100}"
+echo "  fmm_depth:      ${FMM_DEPTH:-6}"
+echo "  fmm_near_radius:${FMM_NEAR_RADIUS:-2}"
 echo "  fmm_depth_bias: ${FMM_DEPTH_BIAS:-0}"
 echo "  fmm_adapt_theta:${FMM_ADAPTIVE_THETA:-0.8}"
 INPUT_STEM=$(basename "$INPUT_FILE" .csv)
@@ -281,7 +283,7 @@ for RUN_ADAPTIVE in "${ADAPTIVE_RUNS[@]}"; do
         --t_end 1y \
         --vs 7d \
         --vs_dir $VS_DIR \
-        --method fmm --softening 0 --fmm-p ${FMM_ORDER:-4} --fmm-leaf ${FMM_LEAF:-100} --fmm-depth-bias ${FMM_DEPTH_BIAS:-0} \
+        --method fmm --softening 0 --fmm-p ${FMM_ORDER:-5} --fmm-leaf ${FMM_LEAF:-100} --fmm-depth ${FMM_DEPTH:-6} --fmm-near-radius ${FMM_NEAR_RADIUS:-2} --fmm-depth-bias ${FMM_DEPTH_BIAS:-0} \
         $ADAPTIVE_FLAG $ADAPTIVE_THETA_FLAG
 EOF
     echo ""
@@ -300,7 +302,7 @@ EOF
         --t_end 1y \
         --vs 7d \
         --vs_dir "$VS_DIR" \
-        --method fmm --softening 0 --fmm-p ${FMM_ORDER:-4} --fmm-leaf ${FMM_LEAF:-100} --fmm-depth-bias ${FMM_DEPTH_BIAS:-0} \
+        --method fmm --softening 0 --fmm-p ${FMM_ORDER:-5} --fmm-leaf ${FMM_LEAF:-100} --fmm-depth ${FMM_DEPTH:-6} --fmm-near-radius ${FMM_NEAR_RADIUS:-2} --fmm-depth-bias ${FMM_DEPTH_BIAS:-0} \
         $ADAPTIVE_FLAG $ADAPTIVE_THETA_FLAG
     EXIT_CODE=$?
     END_TIME=$(date +%s)
