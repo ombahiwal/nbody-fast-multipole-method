@@ -56,6 +56,16 @@ export WEAK_SCALE="${WEAK_SCALE:-0}"
 export OMP_PROC_BIND="${OMP_PROC_BIND:-close}"
 export OMP_PLACES="${OMP_PLACES:-cores}"
 export BENCHMARK_RUN_TAG="${BENCHMARK_RUN_TAG:-1node_$(date +%Y%m%d_%H%M%S)_${SLURM_JOB_ID:-$$}}"
+# Default to skip plotting on remote/cluster runs (can be overridden with SKIP_PLOTS=0).
+export SKIP_PLOTS="${SKIP_PLOTS:-1}"
+
+# Accuracy-validation defaults (override via env if needed).
+# Using a larger deterministic validation subset reduces noise in mean_rel_err
+# during order sweeps compared to the benchmark.sh defaults.
+export VALIDATE_CSV="${VALIDATE_CSV:-1}"
+export VALIDATE_N="${VALIDATE_N:-10000}"
+export VALIDATE_SAMPLE="${VALIDATE_SAMPLE:-2000}"
+export VALIDATE_SEED="${VALIDATE_SEED:-42}"
 
 echo "=============================================================================="
 echo "1-Node Benchmark Wrapper"
@@ -71,7 +81,32 @@ echo "FIXED_THREADS:  $FIXED_THREADS"
 echo "NODE_COUNTS:    $NODE_COUNTS"
 echo "THREAD_COUNTS:  $THREAD_COUNTS"
 echo "WEAK_SCALE:     $WEAK_SCALE"
+echo "SKIP_PLOTS:     $SKIP_PLOTS"
+echo "VALIDATE_CSV:   $VALIDATE_CSV"
+echo "VALIDATE_N:     $VALIDATE_N"
+echo "VALIDATE_SAMPLE:$VALIDATE_SAMPLE"
+echo "VALIDATE_SEED:  $VALIDATE_SEED"
 echo "RUN_TAG:        $BENCHMARK_RUN_TAG"
 echo "=============================================================================="
 
 bash "$PROJECT_ROOT/benchmark.sh" "$file" "$dt" "$t_end" "$vs" "$theta" "$method" "$fmm_order" "$fmm_leaf" "$fmm_depth"
+
+# Print deterministic post-run location and plotting command for convenience.
+input_abs="$file"
+if [[ "$input_abs" != /* ]]; then
+    input_abs="$PROJECT_ROOT/$input_abs"
+fi
+sanitized_file=$(basename "$input_abs" .csv | tr -c 'A-Za-z0-9' '_')
+accuracy_tag="p_${fmm_order}"
+benchmark_dir_base="$PROJECT_ROOT/benchmark/${sanitized_file}_dt_${dt}_tend_${t_end}_vs_${vs}_${method}_${accuracy_tag}"
+output_dir="${benchmark_dir_base}_${BENCHMARK_RUN_TAG}"
+
+echo ""
+echo "=============================================================================="
+echo "1-node benchmark finished."
+echo "Expected output directory:"
+echo "  $output_dir"
+echo ""
+echo "If SKIP_PLOTS=1, generate plots later with:"
+echo "  python3 \"$PROJECT_ROOT/benchmark/plot_enhanced.py\" \"$output_dir\""
+echo "=============================================================================="
