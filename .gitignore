@@ -72,6 +72,16 @@ __pycache__/
 # Simulation data and output files
 # *.csv
 
+# Large generated artifacts that should not be committed
+data/scenario1.avi
+data/scenario2.csv
+data/scenario2_600000.csv
+data/scenario2_909981.csv
+data/original_data/scenario2/sbdb_query_results.csv
+final_states/scenario1.avi
+final_states/scenario2_save.csv
+scenario_1.mov
+
 *.log
 
 # ParaView files (must not be submitted)
