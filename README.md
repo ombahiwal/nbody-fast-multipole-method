@@ -2,8 +2,6 @@
 
 [![Pipeline Status](https://gitlab-sim.informatik.uni-stuttgart.de/bahiwaor/phase-two/badges/main/pipeline.svg)](https://gitlab-sim.informatik.uni-stuttgart.de/bahiwaor/phase-two/-/commits/main)
 
-**Omkar Bahiwal 3632501**
-
 Parallel FMM + Barnes–Hut Simulator
 
 - Fast multipole method (3D Laplace, Cartesian multipole/local expansions) is the default force solver; Barnes–Hut remains available via `--method bh` for comparison.
